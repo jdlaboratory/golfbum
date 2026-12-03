@@ -1,0 +1,6 @@
+# 원본 사진은 올리지 않는다. 사이트는 games/<날짜>/web/ 의 웹용 사진만 쓴다.
+# (원본은 각자 PC에 보관 — tools/make_web_images.py 가 원본에서 web/ 을 만든다)
+games/*/*.jpg
+games/*/*.jpeg
+games/*/*.png
+games/*/*.heic

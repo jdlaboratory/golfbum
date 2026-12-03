@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1d4b35">
+<title>골프범 · 정기 게임 기록</title>
+<meta name="description" content="골프범 정기 게임의 날짜별 스코어와 핸디 적용 순위">
+<!-- 공유 미리보기(카카오톡 · 페이스북 · X 등). og:image는 절대 주소여야 한다 -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="GOLFBUM">
+<meta property="og:title" content="골프범 · 정기 게임 기록">
+<meta property="og:description" content="날짜별 스코어와 핸디 적용 순위">
+<meta property="og:url" content="https://jdlaboratory.github.io/golfbum/">
+<meta property="og:image" content="https://jdlaboratory.github.io/golfbum/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="골프범 정기 게임 기록 — 단체사진">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://jdlaboratory.github.io/golfbum/og.jpg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <p class="eyebrow">GOLFBUM</p>
+    <h1>정기 게임 기록</h1>
+  </div>
+</header>
+
+<main id="games"></main>
+
+<footer class="foot">
+  <p>핸디 대비 = (타수 − 파) − 핸디 · 음수일수록 자기 핸디보다 잘 친 라운드</p>
+  <p id="local-note" hidden></p>
+</footer>
+
+<!-- 사진 라이트박스 -->
+<dialog id="lightbox" aria-label="사진 크게 보기">
+  <button type="button" class="lb-close" aria-label="닫기">×</button>
+  <button type="button" class="lb-nav lb-prev" aria-label="이전 사진">‹</button>
+  <img alt="">
+  <button type="button" class="lb-nav lb-next" aria-label="다음 사진">›</button>
+  <p class="lb-cap"></p>
+</dialog>
+
+<!-- 비밀번호 -->
+<dialog id="pw" class="sheet small" aria-labelledby="pw-title">
+  <form method="dialog" id="pw-form">
+    <h2 id="pw-title">수정 비밀번호</h2>
+    <input id="pw-input" type="password" inputmode="numeric" autocomplete="off" aria-describedby="pw-err" required>
+    <p id="pw-err" class="err" role="alert"></p>
+    <div class="actions">
+      <button type="button" class="btn ghost" data-close>취소</button>
+      <button type="submit" class="btn primary">확인</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 게임 수정 -->
+<dialog id="editor" class="sheet" aria-labelledby="ed-title">
+  <form id="ed-form" novalidate>
+    <div class="sheet-head">
+      <h2 id="ed-title">게임 수정</h2>
+      <button type="button" class="icon-btn" data-close aria-label="닫기">×</button>
+    </div>
+    <div class="sheet-body" id="ed-body"></div>
+    <p id="ed-err" class="err" role="alert"></p>
+    <div class="actions sticky">
+      <button type="button" class="btn ghost" id="ed-reset" hidden>원래대로</button>
+      <button type="button" class="btn ghost" data-close>취소</button>
+      <button type="submit" class="btn primary">저장</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 공용 저장한 수정이 바로 보이도록 data.js는 캐시를 피해서 불러온다 -->
+<script>document.write('<script src="data.js?t=' + Date.now() + '"><\/script>');</script>
+<script src="app.js"></script>
+</body>
+</html>
