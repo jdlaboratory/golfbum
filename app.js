@@ -12,6 +12,11 @@
   const SYNC_KEY = "golfbum-synced-v1";
   const KEY_SS = "golfbum-key"; // sessionStorage: 비밀번호에서 만든 키 (탭을 닫으면 사라짐)
   const TOKEN_SS = "golfbum-token"; // sessionStorage: 풀어낸 공용 토큰
+  const CLAUDE_SS = "golfbum-claude"; // sessionStorage: 풀어낸 Claude API 키
+  const CLAUDE_MODEL = "claude-opus-5-5";
+  const LOCK_KEY = "golfbum-pw-lock"; // localStorage: 비밀번호 오류 횟수와 잠금 시각
+  const MAX_TRIES = 3;
+  const LOCK_MS = 30 * 60 * 1000;
   const SYNC_GRACE_MS = 15 * 60 * 1000;
   ["golfbum-gh-token", "golfbum-gh-repo"].forEach((k) => localStorage.removeItem(k)); // 예전 기기별 토큰 방식
 
@@ -307,16 +312,32 @@
   let afterUnlock = null;
   const isUnlocked = () => !!sessionStorage.getItem(KEY_SS);
 
+  // 비밀번호를 MAX_TRIES번 틀리면 이 브라우저에서 LOCK_MS 동안 잠근다.
+  // (정적 사이트라 서버가 없어 IP 차단은 할 수 없다. 기기·브라우저 단위 잠금이다.)
+  const lockState = () => {
+    try { return JSON.parse(localStorage.getItem(LOCK_KEY)) || { fails: 0, until: 0 }; } catch { return { fails: 0, until: 0 }; }
+  };
+  const lockedFor = () => Math.max(0, lockState().until - Date.now());
+  const lockMsg = () => `비밀번호를 ${MAX_TRIES}번 틀려 잠겼습니다. ${Math.ceil(lockedFor() / 60000)}분 뒤에 다시 시도해 주세요.`;
+  function showLock() {
+    const locked = lockedFor() > 0;
+    $("pw-input").disabled = locked;
+    pw.querySelector('[type="submit"]').disabled = locked;
+    if (locked) $("pw-err").textContent = lockMsg();
+    return locked;
+  }
+
   function unlockThen(fn) {
     if (isUnlocked()) return fn();
     afterUnlock = fn;
     $("pw-input").value = "";
     $("pw-err").textContent = "";
     pw.showModal();
-    $("pw-input").focus();
+    if (!showLock()) $("pw-input").focus();
   }
   $("pw-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (showLock()) return;
     const btn = e.target.querySelector('[type="submit"]');
     btn.disabled = true;
     btn.textContent = "확인 중…";
@@ -327,20 +348,29 @@
       try {
         await decryptText(key, auth.check);
       } catch {
-        $("pw-err").textContent = "비밀번호가 맞지 않습니다.";
+        const s = lockState();
+        s.fails = (lockedFor() > 0 ? s.fails : s.until ? 0 : s.fails) + 1;
+        s.until = 0;
+        if (s.fails >= MAX_TRIES) s.until = Date.now() + LOCK_MS;
+        localStorage.setItem(LOCK_KEY, JSON.stringify(s));
+        $("pw-err").textContent = s.until ? lockMsg() : `비밀번호가 맞지 않습니다. (${MAX_TRIES - s.fails}번 남음)`;
         $("pw-input").select();
         return;
       }
+      localStorage.removeItem(LOCK_KEY);
       sessionStorage.setItem(KEY_SS, toB64(raw));
       if (auth.token) sessionStorage.setItem(TOKEN_SS, await decryptText(key, auth.token));
       else sessionStorage.removeItem(TOKEN_SS);
+      if (auth.claude) sessionStorage.setItem(CLAUDE_SS, await decryptText(key, auth.claude));
+      else sessionStorage.removeItem(CLAUDE_SS);
       pw.close();
       afterUnlock?.();
     } catch (err) {
       $("pw-err").textContent = err instanceof TypeError ? "인터넷 연결을 확인해 주세요." : err.message;
     } finally {
-      btn.disabled = false;
       btn.textContent = "확인";
+      btn.disabled = false;
+      showLock();
     }
   });
 
@@ -454,10 +484,10 @@
     ctx.drawImage(im, sx, sy, sw, sh, 0, 0, w, h);
     return new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.82));
   }
-  async function webVersion(file) {
+  async function webVersion(file, edge = PHOTO_EDGE) {
     const { im, url } = await loadImage(file);
     const w = im.naturalWidth, h = im.naturalHeight;
-    const k = Math.min(1, PHOTO_EDGE / Math.max(w, h));
+    const k = Math.min(1, edge / Math.max(w, h));
     const blob = await toJpeg(im, Math.round(w * k), Math.round(h * k));
     URL.revokeObjectURL(url);
     return blob;
@@ -523,12 +553,16 @@
         <div class="in">
           <p class="hint">처음 한 번만 관리자가 GitHub 토큰을 등록하면, 그다음부터는 누구나 비밀번호만으로 저장할 수 있습니다. 토큰은 비밀번호로 암호화되어 저장소에 보관됩니다.</p>
           <label class="f">GitHub 토큰 (${esc(gh.repo)} · Contents 읽기/쓰기)<input id="gh-token" type="password" autocomplete="off" placeholder="${gh.token ? "등록됨 · 바꾸려면 새 토큰 입력" : "github_pat_…"}"></label>
-          <div class="actions left"><button type="button" class="btn" data-gh="save">${gh.token ? "공용 토큰 바꾸기" : "공용 토큰 등록"}</button></div>
+          <div class="actions left"><button type="button" class="btn" data-gh="token">${gh.token ? "공용 토큰 바꾸기" : "공용 토큰 등록"}</button></div>
+          <label class="f">Claude API 키 (스코어카드 자동 입력용)<input id="gh-claude" type="password" autocomplete="off" placeholder="${claudeKey() ? "등록됨 · 바꾸려면 새 키 입력" : "sk-ant-…"}"></label>
+          <div class="actions left"><button type="button" class="btn" data-gh="claude">${claudeKey() ? "API 키 바꾸기" : "API 키 등록"}</button></div>
           <p class="err" id="gh-msg" role="status"></p>
         </div>
       </details>`;
   }
-  const ghState = () => ($("gh-state").textContent = gh.token ? "준비됨" : "토큰 미등록 · 이 기기에만 저장");
+  const claudeKey = () => sessionStorage.getItem(CLAUDE_SS) || "";
+  const ghState = () =>
+    ($("gh-state").textContent = (gh.token ? "저장 준비됨" : "토큰 미등록 · 이 기기에만 저장") + (claudeKey() ? " · 자동 입력 가능" : ""));
 
   function renderCards() {
     const thumbs = ed.cards.map((c, i) => `
@@ -570,7 +604,11 @@
         <label class="btn file">단체사진 ${g?.photo ? "바꾸기" : "선택"}<input id="ed-photo-in" type="file" accept="image/*"></label>
       </div>
       <div class="cards-row" id="ed-cards"></div>
-      <label class="btn file">스코어카드 사진 추가<input id="ed-cards-in" type="file" accept="image/*" multiple></label>
+      <div class="ai-row">
+        <label class="btn file">스코어카드 사진 추가<input id="ed-cards-in" type="file" accept="image/*" multiple></label>
+        <button type="button" class="btn ai" id="ed-ai">✦ 사진으로 자동 입력</button>
+      </div>
+      <p class="hint ai-msg" id="ed-ai-msg" role="status"></p>
 
       <p class="ed-h">참가자 <span class="hint">눌러서 선택</span></p>
       <div class="picks" id="ed-picks">${nicks.map((n) => pickChip(n, !!playerOf(n))).join("")}</div>
@@ -643,13 +681,10 @@
       return;
     }
     if (t.dataset.entry && t.closest(".ed-player")) {
-      const box = t.closest(".ed-player");
-      box.dataset.entry = t.dataset.entry;
-      box.querySelectorAll("[data-entry]").forEach((b) => b.setAttribute("aria-pressed", b === t));
-      box.querySelectorAll("[data-pane]").forEach((p) => (p.hidden = p.dataset.pane !== t.dataset.entry));
-      updateTotal(box);
+      setEntry(t.closest(".ed-player"), t.dataset.entry);
       return;
     }
+    if (t.id === "ed-ai") return analyzeCards(t);
     if (t.dataset.cardDel != null) {
       const [c] = ed.cards.splice(Number(t.dataset.cardDel), 1);
       if (c.url) URL.revokeObjectURL(c.url);
@@ -658,54 +693,233 @@
     }
     if (t.id === "ed-guest-add") {
       const nick = $("ed-guest").value.trim();
-      const exists = [...body.querySelectorAll(".ed-player[data-nick]")].some((b) => b.dataset.nick === nick || nameOf(b.dataset.nick) === nick);
-      if (!nick || exists) {
-        $("ed-guest").focus();
-        return;
-      }
-      $("ed-picks").insertAdjacentHTML("beforeend", pickChip(nick, true));
-      $("ed-players").insertAdjacentHTML("beforeend", playerBlock(nick, null, true, true));
-      updateTotal($("ed-players").lastElementChild);
+      if (!nick || findBox(nick)) return $("ed-guest").focus();
+      addGuest(nick);
       $("ed-guest").value = "";
       return;
     }
     if (t.dataset.gh) return ghAction(t);
   });
 
+  const findBox = (nick) =>
+    [...body.querySelectorAll(".ed-player[data-nick]")].find((b) => b.dataset.nick === nick || nameOf(b.dataset.nick) === nick);
+  function addGuest(nick) {
+    $("ed-picks").insertAdjacentHTML("beforeend", pickChip(nick, true));
+    $("ed-players").insertAdjacentHTML("beforeend", playerBlock(nick, null, true, true));
+    const box = $("ed-players").lastElementChild;
+    updateTotal(box);
+    return box;
+  }
+  function setEntry(box, entry) {
+    box.dataset.entry = entry;
+    box.querySelectorAll("[data-entry]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.entry === entry));
+    box.querySelectorAll("[data-pane]").forEach((p) => (p.hidden = p.dataset.pane !== entry));
+    updateTotal(box);
+  }
+  function selectBox(box) {
+    box.hidden = false;
+    [...body.querySelectorAll(".pick")].find((c) => c.dataset.pick === box.dataset.nick)?.setAttribute("aria-pressed", "true");
+  }
+
+  // 공용 비밀값(GitHub 토큰 / Claude API 키)을 비밀번호 키로 암호화해 auth.json에 넣는다.
   async function ghAction(t) {
     const msg = $("gh-msg");
     msg.className = "err";
-    const token = $("gh-token").value.trim();
-    if (!token) return (msg.textContent = "토큰을 입력해 주세요.");
+    const which = t.dataset.gh; // "token" | "claude"
+    const input = $(which === "token" ? "gh-token" : "gh-claude");
+    const value = input.value.trim();
+    if (!value) return (msg.textContent = which === "token" ? "토큰을 입력해 주세요." : "API 키를 입력해 주세요.");
+    const writer = which === "token" ? value : gh.token; // auth.json을 커밋할 GitHub 토큰
+    if (!writer) return (msg.textContent = "GitHub 토큰을 먼저 등록해 주세요.");
     t.disabled = true;
-    msg.textContent = "등록 중…";
+    msg.textContent = "확인 중…";
     try {
-      // 토큰을 비밀번호 키로 암호화해 auth.json에 넣고, 그 토큰으로 직접 커밋한다 (쓰기 권한 확인 겸)
+      if (which === "claude") {
+        // 토큰을 쓰지 않는 모델 조회로 키가 맞는지 확인한다
+        const client = await claudeClient(value);
+        await client.models.retrieve(CLAUDE_MODEL);
+      }
+      msg.textContent = "등록 중…";
       const url = `https://api.github.com/repos/${gh.repo}/contents/${AUTH_PATH}`;
-      const headers = { ...ghHeaders(token), "Content-Type": "application/json" };
+      const headers = { ...ghHeaders(writer), "Content-Type": "application/json" };
       const cur = await fetch(`${url}?ref=${GITHUB_BRANCH}`, { headers, cache: "no-store" });
       if (!cur.ok) throw ghError(cur.status);
       const { sha, content } = await cur.json();
       const auth = JSON.parse(dec.decode(fromB64(content.replace(/\s/g, ""))));
       const key = await sessionKey();
       await decryptText(key, auth.check); // 저장소의 비밀번호가 그 사이 바뀌지 않았는지
-      auth.token = await encryptText(key, token);
+      auth[which] = await encryptText(key, value);
       const w = await fetch(url, {
         method: "PUT",
         headers,
-        body: JSON.stringify({ message: "공용 토큰 등록", content: toB64(enc.encode(JSON.stringify(auth, null, 2) + "\n")), sha, branch: GITHUB_BRANCH }),
+        body: JSON.stringify({
+          message: which === "token" ? "공용 토큰 등록" : "Claude API 키 등록",
+          content: toB64(enc.encode(JSON.stringify(auth, null, 2) + "\n")),
+          sha,
+          branch: GITHUB_BRANCH,
+        }),
       });
       if (!w.ok) throw ghError(w.status);
-      sessionStorage.setItem(TOKEN_SS, token);
-      $("gh-token").value = "";
+      sessionStorage.setItem(which === "token" ? TOKEN_SS : CLAUDE_SS, value);
+      input.value = "";
       msg.className = "err ok";
-      msg.textContent = "등록했습니다. 이제 누구나 비밀번호만으로 저장할 수 있습니다.";
+      msg.textContent = which === "token"
+        ? "등록했습니다. 이제 누구나 비밀번호만으로 저장할 수 있습니다."
+        : "등록했습니다. 이제 스코어카드 사진으로 자동 입력할 수 있습니다.";
       ghState();
     } catch (err) {
-      msg.textContent = err.name === "OperationError" ? "비밀번호가 바뀌었습니다. 새로고침 후 다시 들어와 주세요." : netError(err);
+      msg.textContent =
+        err.name === "OperationError" ? "비밀번호가 바뀌었습니다. 새로고침 후 다시 들어와 주세요."
+        : which === "claude" && err.status === 401 ? "Claude API 키가 올바르지 않습니다."
+        : netError(err);
     } finally {
       t.disabled = false;
     }
+  }
+
+  // ── Claude로 스코어카드 읽기 ──
+  let sdk = null;
+  async function claudeClient(apiKey = claudeKey()) {
+    sdk ??= (await import("https://esm.sh/@anthropic-ai/sdk")).default;
+    // 우리 멤버만 쓰는 페이지라 브라우저에서 바로 호출한다. 키는 비밀번호로 풀린 뒤 이 탭에만 있다.
+    return new sdk({ apiKey, dangerouslyAllowBrowser: true });
+  }
+
+  const CARD_SCHEMA = {
+    type: "object",
+    properties: {
+      course: { type: "string", description: "스코어카드에 적힌 골프장(코스) 이름. 없으면 빈 문자열" },
+      par: { type: "array", items: { type: "integer" }, description: "1~18번 홀의 파 (18개)" },
+      players: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            name: { type: "string", description: "카드에 적힌 선수 이름(닉네임) 그대로" },
+            scores: { type: "array", items: { type: "integer" }, description: "1~18번 홀 타수 (18개)" },
+            total: { type: "integer", description: "카드의 Total 칸 타수 (괄호 안 +/- 는 제외)" },
+            g_handi: { anyOf: [{ type: "number" }, { type: "null" }], description: "G핸디 칸 값. 없으면 null" },
+          },
+          required: ["name", "scores", "total", "g_handi"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["course", "par", "players"],
+    additionalProperties: false,
+  };
+
+  const CARD_PROMPT = (members) => `이 사진들은 스크린골프 스코어카드 화면을 찍은 것입니다. 여러 장이면 같은 라운드의 다른 조입니다.
+모든 사진의 모든 선수를 빠짐없이 읽어 주세요.
+
+- HOLE 1~18 아래 PAR 행이 각 홀의 파입니다.
+- 선수 행마다 1~18번 홀 타수, Total, G핸디가 있습니다.
+- 숫자를 둘러싼 동그라미·하트·네모·이중 네모와 작은 체크·삼각형 표시는 버디/보기 표시일 뿐이니 숫자만 읽어 주세요.
+- Total 은 "81(+8)" 처럼 적혀 있으면 81 만 적어 주세요.
+- 홀 타수의 합이 Total 과 같아야 합니다. 다르면 사진을 다시 보고 맞춰 주세요.
+- 선수 이름이 아래 닉네임과 같거나 비슷하면 그 닉네임을 그대로 적어 주세요: ${members.join(", ")}`;
+
+  async function cardImages() {
+    const out = [];
+    for (const c of ed.cards) {
+      const src = c.file || (await (await fetch(img(ed.base, c.name))).blob());
+      out.push(await toBase64(await webVersion(src, 1600)));
+    }
+    return out;
+  }
+
+  async function analyzeCards(btn) {
+    const msg = $("ed-ai-msg");
+    msg.className = "hint ai-msg";
+    if (!ed.cards.length) return (msg.textContent = "먼저 스코어카드 사진을 추가해 주세요.");
+    if (!claudeKey()) {
+      msg.textContent = "Claude API 키가 아직 등록되지 않았습니다. 아래 ‘공용 저장 설정’에서 한 번 등록해 주세요.";
+      body.querySelector(".gh-box").open = true;
+      return;
+    }
+    btn.disabled = true;
+    const label = btn.textContent;
+    btn.textContent = "읽는 중…";
+    msg.textContent = `스코어카드 ${ed.cards.length}장을 Claude가 읽고 있습니다. 30초쯤 걸립니다.`;
+    try {
+      const images = await cardImages();
+      const client = await claudeClient();
+      const response = await client.beta.messages.create({
+        model: CLAUDE_MODEL,
+        max_tokens: 16000,
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        output_config: { effort: "high", format: { type: "json_schema", schema: CARD_SCHEMA } },
+        messages: [{
+          role: "user",
+          content: [
+            ...images.map((data) => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data } })),
+            { type: "text", text: CARD_PROMPT(Object.keys(MEMBERS)) },
+          ],
+        }],
+      });
+      if (response.stop_reason === "refusal") throw new Error("Claude가 이 사진을 처리하지 않았습니다. 직접 입력해 주세요.");
+      if (response.stop_reason === "max_tokens") throw new Error("응답이 너무 길어 잘렸습니다. 사진을 나눠서 다시 시도해 주세요.");
+      const text = response.content.find((b) => b.type === "text")?.text;
+      if (!text) throw new Error("결과를 받지 못했습니다. 다시 시도해 주세요.");
+      const result = JSON.parse(text);
+      const warns = applyCardResult(result);
+      msg.className = "hint ai-msg ok";
+      msg.textContent = `${result.players.length}명을 채웠습니다. 사진과 한 번 비교한 뒤 저장해 주세요.` + (warns.length ? `\n확인 필요: ${warns.join(" · ")}` : "");
+    } catch (err) {
+      msg.className = "hint ai-msg bad";
+      msg.textContent =
+        err.status === 401 ? "Claude API 키가 올바르지 않거나 만료되었습니다. ‘공용 저장 설정’에서 새 키를 등록해 주세요."
+        : err.status === 429 ? "요청이 많아 잠시 막혔습니다. 1분 뒤 다시 시도해 주세요."
+        : err.status === 400 && /credit/i.test(err.message) ? "Claude API 크레딧이 부족합니다. 콘솔에서 충전해 주세요."
+        : err instanceof SyntaxError ? "결과를 해석하지 못했습니다. 다시 시도해 주세요."
+        : `자동 입력 실패: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  }
+
+  // Claude 결과를 폼에 채운다. 사람이 확인해야 할 점을 돌려준다.
+  function applyCardResult(r) {
+    const warns = [];
+    const norm = (s) => String(s).replace(/\s+/g, "").toLowerCase();
+    const matchNick = (name) =>
+      Object.keys(MEMBERS).find((n) => norm(n) === norm(name) || norm(MEMBERS[n]) === norm(name)) ||
+      [...body.querySelectorAll(".ed-player[data-nick]")].map((b) => b.dataset.nick).find((n) => norm(n) === norm(name)) ||
+      name.trim();
+
+    if (r.par.length === 18 && r.par.every((p) => p >= 3 && p <= 6)) {
+      body.querySelectorAll('[data-f="par"]').forEach((el, i) => (el.value = r.par[i]));
+      updateParTotal();
+    } else warns.push("파");
+    const courseEl = body.querySelector('[data-f="course"]');
+    if (r.course && (!ed.base || !courseEl.value)) courseEl.value = r.course;
+
+    for (const p of r.players) {
+      const nick = matchNick(p.name);
+      const box = findBox(nick) || addGuest(nick);
+      selectBox(box);
+      box.open = false;
+      box.querySelector('[data-f="g"]').value = p.g_handi ?? "";
+      const okScores = p.scores.length === 18 && p.scores.every((s) => s >= 1 && s <= 20);
+      if (okScores) {
+        setEntry(box, "holes");
+        box.querySelectorAll('[data-f="s"]').forEach((el, i) => (el.value = p.scores[i]));
+        if (sum(p.scores) !== p.total) {
+          warns.push(`${nameOf(nick)} 합계 ${sum(p.scores)}≠${p.total}`);
+          box.open = true;
+        }
+      } else {
+        setEntry(box, "total");
+        box.querySelector('[data-f="total"]').value = p.total;
+        warns.push(`${nameOf(nick)} 홀별 타수를 못 읽어 총타만 입력`);
+        box.open = true;
+      }
+      if (!(nick in MEMBERS)) warns.push(`${nick}: 멤버 이름과 달라 게스트로 추가`);
+      updateTotal(box);
+    }
+    return warns;
   }
 
   function folderFor(date) {

@@ -226,6 +226,11 @@ input {
   background: rgba(0,0,0,.6); color: #fff; font-size: 16px; line-height: 1;
 }
 
+.ai-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn.ai { background: #f4ecd8; border-color: #e0cfa3; color: #6b4e12; }
+.ai-msg { margin: 6px 0 0; white-space: pre-line; }
+.ai-msg.ok { color: var(--good); }
+.ai-msg.bad { color: var(--bad); }
 .picks { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .pick {
   min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line);
