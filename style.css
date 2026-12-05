@@ -31,7 +31,20 @@ button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-c
 
 /* ── 상단 ─────────────────────────── */
 .top { background: var(--green); color: #f4f1e4; padding-top: env(safe-area-inset-top); }
-.top-in { max-width: 1080px; margin: 0 auto; padding: 18px 16px 16px; }
+.top-in {
+  max-width: 1080px; margin: 0 auto; padding: 18px 16px 16px;
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;
+}
+.rec-btn {
+  flex: none; min-height: 44px; padding: 0 16px; border: 0; border-radius: 999px;
+  background: #f4f1e4; color: var(--green); font-size: 15px; font-weight: 800;
+}
+.flash {
+  position: fixed; z-index: 10; left: 12px; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom));
+  margin: 0 auto; max-width: 480px; padding: 12px 16px; border-radius: 12px;
+  background: var(--ink); color: #fff; font-size: 14px; text-align: center; box-shadow: 0 6px 20px rgba(0,0,0,.25);
+}
+.empty-list { text-align: center; color: var(--muted); padding: 40px 16px; }
 .eyebrow { margin: 0 0 2px; font-size: 11px; letter-spacing: .28em; opacity: .7; }
 h1 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.02em; }
 
@@ -62,6 +75,7 @@ main { max-width: 1080px; margin: 0 auto; padding: 12px 12px 4px; display: grid;
   overflow: hidden; background: var(--line); cursor: zoom-in;
 }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb.empty { display: grid; place-items: center; font-size: 12px; color: var(--muted); cursor: default; }
 
 /* 순위 기준 전환 */
 .seg { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 10px; background: #ebe7da; margin-bottom: 10px; }
@@ -188,7 +202,41 @@ input {
 .hole-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; margin-bottom: 6px; }
 .hole-grid label { font-size: 10px; color: var(--muted); text-align: center; }
 .hole-grid input { padding: 0; text-align: center; min-height: 40px; margin-top: 1px; }
-.gh-box { margin-top: 14px; border-bottom: 1px solid var(--line); }
+.gh-box, .par-box { border-bottom: 1px solid var(--line); }
+.par-box { margin-top: 14px; }
+.btn.danger { color: var(--bad); }
+.actions .danger { margin-right: auto; }
+.ed-h .hint { font-weight: 400; margin-left: 4px; }
+
+.photo-row { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.photo-prev {
+  width: 72px; height: 72px; flex: none; border-radius: 10px; overflow: hidden;
+  background: var(--line); display: grid; place-items: center; text-align: center;
+}
+.photo-prev img { width: 100%; height: 100%; object-fit: cover; }
+.photo-prev .hint { margin: 0; font-size: 11px; }
+.btn.file { position: relative; display: inline-flex; align-items: center; justify-content: center; color: var(--green); border-color: var(--green); }
+.btn.file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; margin: 0; min-height: 0; }
+.cards-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; min-height: 20px; align-items: center; }
+.cards-row .hint { margin: 0; }
+.card-thumb { position: relative; width: 64px; height: 48px; border-radius: 6px; overflow: hidden; background: var(--line); }
+.card-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.card-thumb button {
+  position: absolute; top: 0; right: 0; width: 26px; height: 26px; border: 0; border-radius: 0 0 0 8px;
+  background: rgba(0,0,0,.6); color: #fff; font-size: 16px; line-height: 1;
+}
+
+.picks { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.pick {
+  min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line);
+  background: none; font-size: 14px;
+}
+.pick[aria-pressed="true"] { background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; }
+.guest { display: flex; gap: 8px; margin-bottom: 6px; }
+.guest input { margin: 0; }
+.guest .btn { flex: none; }
+.seg.small { margin: 2px 0 6px; }
+.seg.small button { min-height: 36px; font-size: 13px; }
 .hint { margin: 0 0 10px; font-size: 13px; color: var(--muted); }
 .actions.left { justify-content: flex-start; padding-top: 0; flex-wrap: wrap; }
 .ok { color: var(--good) !important; }

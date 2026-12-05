@@ -26,10 +26,14 @@
 <body>
 <header class="top">
   <div class="top-in">
-    <p class="eyebrow">GOLFBUM</p>
-    <h1>정기 게임 기록</h1>
+    <div>
+      <p class="eyebrow">GOLFBUM</p>
+      <h1>정기 게임 기록</h1>
+    </div>
+    <button type="button" class="rec-btn" id="record">＋ 기록하기</button>
   </div>
 </header>
+<p id="flash" class="flash" role="status" hidden></p>
 
 <main id="games"></main>
 
@@ -50,7 +54,7 @@
 <!-- 비밀번호 -->
 <dialog id="pw" class="sheet small" aria-labelledby="pw-title">
   <form method="dialog" id="pw-form">
-    <h2 id="pw-title">수정 비밀번호</h2>
+    <h2 id="pw-title">비밀번호</h2>
     <input id="pw-input" type="password" inputmode="numeric" autocomplete="off" aria-describedby="pw-err" required>
     <p id="pw-err" class="err" role="alert"></p>
     <div class="actions">
@@ -60,7 +64,7 @@
   </form>
 </dialog>
 
-<!-- 게임 수정 -->
+<!-- 기록하기 / 게임 수정 -->
 <dialog id="editor" class="sheet" aria-labelledby="ed-title">
   <form id="ed-form" novalidate>
     <div class="sheet-head">
@@ -70,7 +74,8 @@
     <div class="sheet-body" id="ed-body"></div>
     <p id="ed-err" class="err" role="alert"></p>
     <div class="actions sticky">
-      <button type="button" class="btn ghost" id="ed-reset" hidden>원래대로</button>
+      <button type="button" class="btn ghost danger" id="ed-delete" hidden>삭제</button>
+      <button type="button" class="btn ghost danger" id="ed-reset" hidden>원래대로</button>
       <button type="button" class="btn ghost" data-close>취소</button>
       <button type="submit" class="btn primary">저장</button>
     </div>

@@ -1,137 +1,91 @@
 (() => {
   // 주의: 이 비밀번호는 페이지 소스에 그대로 보인다. 실수 방지용이지 보안 장치가 아니다.
   const EDIT_PASSWORD = "1324";
-  const STORE_KEY = "golfbum-edits-v1";
   const DEFAULT_MODE = "handi";
 
-  // 공용 저장: 수정하는 기기에 등록한 GitHub 토큰으로 저장소의 data.js를 커밋한다.
+  // 공용 저장: 기기에 등록한 GitHub 토큰으로 저장소에 바로 커밋한다.
   // 토큰은 그 기기의 브라우저에만 저장되고 저장소에는 올라가지 않는다.
   const GITHUB_BRANCH = "main";
   const DATA_PATH = "data.js";
+  const STORE_KEY = "golfbum-edits-v1";
   const SYNC_KEY = "golfbum-synced-v1";
   const TOKEN_KEY = "golfbum-gh-token";
   const REPO_KEY = "golfbum-gh-repo";
-  const SYNC_GRACE_MS = 10 * 60 * 1000;
+  const SYNC_GRACE_MS = 15 * 60 * 1000;
+
+  // 폰에서 올리는 사진 크기 (tools/make_web_images.py 와 같은 기준)
+  const PHOTO_EDGE = 2000;
+  const THUMB = 600;
 
   const DOW = ["일", "월", "화", "수", "목", "금", "토"];
   const $ = (id) => document.getElementById(id);
   const sum = (a) => a.reduce((x, y) => x + y, 0);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const signed = (n, digits = 0) => (n > 0 ? "+" : n < 0 ? "−" : digits ? "" : "E") + (n === 0 && !digits ? "" : Math.abs(n).toFixed(digits));
-  const img = (g, file, thumb) =>
-    `games/${g.folder}/web/${encodeURIComponent(thumb ? "thumb.jpg" : file.replace(/\.[^.]+$/, ".jpg"))}`;
+  const nameOf = (nick) => MEMBERS[nick] || nick;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
-  // ── 데이터: data.js 원본 위에 이 기기에서 수정한 내용을 덮어쓴다 ──
+  // 방금 폰에서 올린 사진은 사이트에 배포되기 전까지 기기 안의 사본으로 보여준다
+  const localSrc = {};
+  function img(g, file, thumb) {
+    const name = thumb ? g.thumb || "thumb.jpg" : file.replace(/\.[^.]+$/, ".jpg");
+    return localSrc[`${g.folder}/${name}`] || `games/${g.folder}/web/${encodeURIComponent(name)}`;
+  }
+
+  // ── 데이터: data.js 위에 이 기기에서 바꾼 내용(edits)을 덮어쓴다 ──
+  // edits[folder] = 게임 객체 (새 게임 포함) 또는 { folder, deleted: true }
   const readStore = (k) => { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch { return {}; } };
-  let edits = readStore(STORE_KEY);
-  let synced = readStore(SYNC_KEY); // folder → 공용 저장(커밋)에 성공한 시각
+  const edits = readStore(STORE_KEY);
+  const synced = readStore(SYNC_KEY); // folder → 공용 저장에 성공한 시각
   const saveEdits = () => {
     localStorage.setItem(STORE_KEY, JSON.stringify(edits));
     localStorage.setItem(SYNC_KEY, JSON.stringify(synced));
   };
   const original = (folder) => GAMES.find((g) => g.folder === folder);
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const applied = (f) => (edits[f].deleted ? !original(f) : same(edits[f], original(f)));
   const pendingFolders = () => Object.keys(edits).filter((f) => !synced[f]);
 
-  // 공용 저장한 수정은 사이트에 반영되면(또는 충분히 지나면) 이 기기의 사본을 지운다
+  // 사이트에 이미 반영됐거나, 공용 저장 후 충분히 지난 변경은 이 기기의 사본을 지운다
   for (const f of Object.keys(edits)) {
-    const o = original(f);
-    if (!o || same(edits[f], o) || (synced[f] && Date.now() - synced[f] > SYNC_GRACE_MS)) {
+    if (applied(f) || (synced[f] && Date.now() - synced[f] > SYNC_GRACE_MS)) {
       delete edits[f];
       delete synced[f];
     }
   }
   saveEdits();
 
-  // ── GitHub 공용 저장 ──
-  function detectRepo() {
-    const m = /^([^.]+)\.github\.io$/.exec(location.hostname);
-    if (!m) return "";
-    return `${m[1]}/${location.pathname.split("/")[1] || m[1] + ".github.io"}`;
+  function allGames() {
+    const map = new Map(GAMES.map((g) => [g.folder, g]));
+    for (const [f, g] of Object.entries(edits)) g.deleted ? map.delete(f) : map.set(f, g);
+    return [...map.values()].sort((a, b) => b.date.localeCompare(a.date));
   }
-  const gh = {
-    get token() { return localStorage.getItem(TOKEN_KEY) || ""; },
-    get repo() { return localStorage.getItem(REPO_KEY) || detectRepo(); },
-  };
-  const ghHeaders = (token) => ({ Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" });
-  const ghError = (status) =>
-    new Error(
-      status === 401 ? "토큰이 올바르지 않거나 만료되었습니다."
-      : status === 403 ? "이 토큰에는 저장소에 쓸 권한이 없습니다. (Contents: Read and write 필요)"
-      : status === 404 ? "저장소나 data.js를 찾지 못했습니다. 저장소 이름과 토큰 권한을 확인해 주세요."
-      : `GitHub 오류 (${status})`
-    );
-  const b64decode = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, "")), (c) => c.charCodeAt(0)));
-  const b64encode = (s) => btoa(Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join(""));
+  const findGame = (folder) => allGames().find((g) => g.folder === folder);
 
-  function buildDataJs(members, games) {
-    const compact = (json) => json.replace(/\[\s*(-?[\d.]+(?:,\s*-?[\d.]+)*)\s*\]/g, (_, a) => `[${a.replace(/\s+/g, " ")}]`);
-    return (
-      "/* 골프범 정기 게임 기록 (페이지의 '수정' 기능으로 저장된 파일)\n" +
-      " * course: 코스 / venue: 장소(실제로 모인 곳)\n" +
-      " * gHandi: 스코어카드의 G핸디 / handi: 수동 핸디(없으면 null)\n" +
-      " * 핸디 대비 = (타수 - 파) - 핸디\n */\n\n" +
-      "// 닉네임 → 실명\nconst MEMBERS = " + JSON.stringify(members, null, 2) + ";\n\n" +
-      "const GAMES = " + compact(JSON.stringify(games, null, 2)) + ";\n"
-    );
-  }
-
-  // 저장소의 최신 data.js를 읽어, 이 기기에서 고친 게임만 바꿔 넣고 커밋한다.
-  // (그 사이 다른 사람이 고친 다른 게임은 그대로 둔다)
-  async function pushEdits() {
-    const api = `https://api.github.com/repos/${gh.repo}/contents/${DATA_PATH}`;
-    const headers = ghHeaders(gh.token);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const r = await fetch(`${api}?ref=${GITHUB_BRANCH}`, { headers, cache: "no-store" });
-      if (!r.ok) throw ghError(r.status);
-      const cur = await r.json();
-      const remote = new Function(b64decode(cur.content) + "\nreturn { MEMBERS, GAMES };")();
-      const pending = pendingFolders();
-      const games = remote.GAMES.map((g) => (pending.includes(g.folder) ? edits[g.folder] : g));
-      const w = await fetch(api, {
-        method: "PUT",
-        headers,
-        body: JSON.stringify({
-          message: `게임 기록 수정: ${pending.join(", ")}`,
-          content: b64encode(buildDataJs(remote.MEMBERS, games)),
-          sha: cur.sha,
-          branch: GITHUB_BRANCH,
-        }),
-      });
-      if (w.status === 409 && attempt === 0) continue; // 방금 누가 먼저 저장함 → 다시 읽어서 재시도
-      if (!w.ok) throw ghError(w.status);
-      for (const f of pending) synced[f] = Date.now();
-      saveEdits();
-      return;
-    }
-  }
-  const allGames = () =>
-    GAMES.map((g) => edits[g.folder] || g).sort((a, b) => b.date.localeCompare(a.date));
-
-  const modes = {}; // 게임(folder)별 순위 기준
-
-  // 같은 값은 공동 순위(T2)로 표시
+  // ── 순위 계산 ──
   function rank(rows, key) {
     const sorted = [...rows].sort((a, b) => a[key] - b[key]);
     for (const r of sorted) {
       const pos = sorted.findIndex((x) => x[key] === r[key]) + 1;
       const tied = sorted.filter((x) => x[key] === r[key]).length > 1;
       r[key + "Rank"] = pos;
-      r[key + "RankText"] = (tied ? "T" : "") + pos;
+      r[key + "RankText"] = (tied ? "T" : "") + pos; // 같은 값은 공동 순위(T2)
     }
   }
 
   function compute(g) {
     const par = sum(g.par);
     const rows = g.players.map((p) => {
-      const total = sum(p.scores);
-      const handi = p.handi ?? p.gHandi;
+      const total = p.scores ? sum(p.scores) : p.total; // 총타만 입력한 선수는 scores가 null
+      const hasHandi = p.handi != null || p.gHandi != null;
+      const handi = p.handi ?? p.gHandi ?? 0;
       return {
         ...p,
-        name: MEMBERS[p.nick] || p.nick,
+        name: nameOf(p.nick),
         total,
         toPar: total - par,
         handiUsed: handi,
+        hasHandi,
         manual: p.handi != null,
         net: Math.round((total - par - handi) * 10) / 10, // 부동소수 오차 제거
       };
@@ -141,6 +95,7 @@
     return rows;
   }
 
+  // ── 카드 ──
   function scoreCell(s, par) {
     const d = s - par;
     const cls = d <= -2 ? "eagle" : d === -1 ? "birdie" : d === 1 ? "bogey" : d >= 2 ? "double" : "";
@@ -148,6 +103,8 @@
   }
 
   function holesTable(g, rows) {
+    rows = rows.filter((r) => r.scores);
+    if (!rows.length) return "";
     const out = (a) => sum(a.slice(0, 9));
     const inn = (a) => sum(a.slice(9));
     const head = [...Array(18)].map((_, i) => `<th class="${i === 9 ? "gap" : ""}">${i + 1}</th>`);
@@ -161,7 +118,7 @@
         return `<tr><td class="who">${esc(r.name)}</td>${cells.join("")}<td class="sum">${inn(r.scores)}</td><td class="sum">${r.total}</td></tr>`;
       })
       .join("");
-    return `
+    return `<details><summary>홀별 스코어</summary>
       <div class="holes-wrap"><table class="holes">
         <thead><tr><th class="who">HOLE</th>${head.join("")}<th>IN</th><th>계</th></tr></thead>
         <tbody>
@@ -174,8 +131,10 @@
         <span><span class="s eagle">2</span>이글 이상</span>
         <span><span class="s bogey">5</span>보기</span>
         <span><span class="s double">6</span>더블보기 이상</span>
-      </div>`;
+      </div></details>`;
   }
+
+  const modes = {}; // 게임(folder)별 순위 기준
 
   function gameCard(g) {
     const mode = modes[g.folder] || DEFAULT_MODE;
@@ -186,20 +145,25 @@
     const dow = DOW[new Date(y, m - 1, d).getDay()];
     const played = new Set(g.players.map((p) => p.nick));
     const absent = Object.entries(MEMBERS).filter(([nick]) => !played.has(nick)).map(([, name]) => name);
+    const photoOffset = g.photo ? 1 : 0;
 
     const body = rows
       .map((r) => `<tr class="${r[key + "Rank"] === 1 ? "first" : ""}">
           <td class="rk">${r[key + "RankText"]}</td>
           <td class="l"><span class="name">${esc(r.name)}</span><span class="nick">${esc(r.nick)}</span></td>
           <td><span class="${handiMode ? "" : "key"}">${r.total}</span><span class="topar">${signed(r.toPar)}</span></td>
-          <td class="dim">${signed(r.handiUsed, 1)}${r.manual ? '<span class="manual">수동</span>' : ""}</td>
+          <td class="dim">${r.hasHandi ? signed(r.handiUsed, 1) : "–"}${r.manual ? '<span class="manual">수동</span>' : ""}</td>
           <td class="${handiMode ? "key" : ""} ${r.net < 0 ? "good" : r.net > 0 ? "bad" : ""}">${signed(r.net, 1)}</td>
         </tr>`)
       .join("");
 
     const chips = g.scorecards
-      .map((_, i) => `<button type="button" class="chip" data-act="photo" data-idx="${i + 1}">스코어카드 ${g.scorecards.length > 1 ? i + 1 : ""}</button>`)
+      .map((_, i) => `<button type="button" class="chip" data-act="photo" data-idx="${i + photoOffset}">스코어카드 ${g.scorecards.length > 1 ? i + 1 : ""}</button>`)
       .join("");
+
+    const status = !edits[g.folder] ? ""
+      : synced[g.folder] ? '<p class="note"><b class="ok">공용 저장됨</b> · 다른 사람 화면에는 1~2분 안에 반영됩니다</p>'
+      : '<p class="note"><b>이 기기에서만 수정됨</b> · 다른 사람 화면에는 아직 반영되지 않았습니다</p>';
 
     return `<article class="game" data-folder="${esc(g.folder)}">
       <div class="date">
@@ -211,9 +175,10 @@
           <dt>참가</dt><dd>${g.players.length}명</dd>
         </dl>
       </div>
-      <button type="button" class="thumb" data-act="photo" data-idx="0" aria-label="${g.date} 단체사진 크게 보기">
-        <img src="${img(g, g.photo, true)}" alt="${g.date} 단체사진" loading="lazy">
-      </button>
+      ${g.photo
+        ? `<button type="button" class="thumb" data-act="photo" data-idx="0" aria-label="${g.date} 단체사진 크게 보기">
+            <img src="${img(g, g.photo, true)}" alt="${g.date} 단체사진" loading="lazy"></button>`
+        : '<div class="thumb empty">사진 없음</div>'}
       <div class="board">
         <div class="seg" role="group" aria-label="순위 기준">
           <button type="button" data-act="mode" data-mode="handi" aria-pressed="${handiMode}">핸디 적용 순위</button>
@@ -223,12 +188,10 @@
           <thead><tr><th class="rk">순위</th><th class="l">선수</th><th>타수</th><th>핸디</th><th>핸디 대비</th></tr></thead>
           <tbody>${body}</tbody>
         </table>
-        <details><summary>홀별 스코어</summary>${holesTable(g, rows)}</details>
+        ${holesTable(g, rows)}
         <div class="card-foot">${chips}<button type="button" class="chip edit" data-act="edit">수정</button></div>
         ${absent.length ? `<p class="note">불참 · ${absent.map(esc).join(", ")}</p>` : ""}
-        ${!edits[g.folder] ? ""
-          : synced[g.folder] ? '<p class="note"><b class="ok">공용 저장됨</b> · 다른 사람 화면에는 몇 분 안에 반영됩니다</p>'
-          : '<p class="note"><b>이 기기에서만 수정됨</b> · 다른 사람 화면에는 아직 반영되지 않았습니다</p>'}
+        ${status}
       </div>
     </article>`;
   }
@@ -238,14 +201,20 @@
 
   function render() {
     const open = new Set([...root.querySelectorAll("details[open]")].map((d) => d.closest(".game").dataset.folder));
-    root.innerHTML = allGames().map(gameCard).join("");
-    root.querySelectorAll(".game").forEach((c) => (c.querySelector("details").open = open.has(c.dataset.folder)));
+    const games = allGames();
+    root.innerHTML = games.length
+      ? games.map(gameCard).join("")
+      : '<p class="empty-list">아직 기록이 없습니다. 위의 ‘기록하기’로 첫 게임을 올려 주세요.</p>';
+    root.querySelectorAll(".game").forEach((c) => {
+      const d = c.querySelector("details");
+      if (d) d.open = open.has(c.dataset.folder);
+    });
 
     const n = pendingFolders().length;
     const note = $("local-note");
     note.hidden = !n;
     note.innerHTML = n
-      ? `이 기기에만 저장된 수정 ${n}건 · 수정 창의 '공용 저장 설정'에 토큰을 등록하고 다시 저장하면 모두에게 반영됩니다. (또는 <button type="button" class="link" id="export">data.js 내려받기</button>)`
+      ? `이 기기에만 저장된 변경 ${n}건 · 기록 창의 ‘공용 저장 설정’에 토큰을 등록하고 다시 저장하면 모두에게 반영됩니다. (또는 <button type="button" class="link" id="export">data.js 내려받기</button>)`
       : "";
   }
 
@@ -253,16 +222,16 @@
     const t = e.target.closest("[data-act]");
     if (!t) return;
     const folder = t.closest(".game").dataset.folder;
-    const g = allGames().find((x) => x.folder === folder);
     if (t.dataset.act === "mode") {
       modes[folder] = t.dataset.mode;
       render();
     } else if (t.dataset.act === "photo") {
-      openLightbox(g, Number(t.dataset.idx));
+      openLightbox(findGame(folder), Number(t.dataset.idx));
     } else if (t.dataset.act === "edit") {
-      requestEdit(folder);
+      unlockThen(() => openEditor(folder));
     }
   });
+  $("record").addEventListener("click", () => unlockThen(() => openEditor(null)));
 
   // ── 라이트박스 ──
   const lb = $("lightbox");
@@ -278,10 +247,11 @@
     lbCap.textContent = `${gallery[at].cap} (${at + 1}/${gallery.length})`;
   }
   function openLightbox(g, idx) {
-    gallery = [g.photo, ...g.scorecards].map((f, i) => ({
-      src: img(g, f),
-      cap: `${g.date} · ${i === 0 ? "단체사진" : "스코어카드 " + i}`,
-    }));
+    gallery = [
+      ...(g.photo ? [{ src: img(g, g.photo), cap: `${g.date} · 단체사진` }] : []),
+      ...g.scorecards.map((f, i) => ({ src: img(g, f), cap: `${g.date} · 스코어카드 ${i + 1}` })),
+    ];
+    if (!gallery.length) return;
     show(idx);
     lb.showModal();
   }
@@ -309,11 +279,11 @@
   // ── 비밀번호 ──
   const pw = $("pw");
   let unlocked = sessionStorage.getItem("golfbum-unlocked") === "1";
-  let pendingFolder = null;
+  let afterUnlock = null;
 
-  function requestEdit(folder) {
-    if (unlocked) return openEditor(folder);
-    pendingFolder = folder;
+  function unlockThen(fn) {
+    if (unlocked) return fn();
+    afterUnlock = fn;
     $("pw-input").value = "";
     $("pw-err").textContent = "";
     pw.showModal();
@@ -329,47 +299,187 @@
     unlocked = true;
     sessionStorage.setItem("golfbum-unlocked", "1");
     pw.close();
-    openEditor(pendingFolder);
+    afterUnlock?.();
   });
 
-  // ── 게임 수정 ──
+  // ── GitHub ──
+  function detectRepo() {
+    const m = /^([^.]+)\.github\.io$/.exec(location.hostname);
+    if (!m) return "";
+    return `${m[1]}/${location.pathname.split("/")[1] || m[1] + ".github.io"}`;
+  }
+  const gh = {
+    get token() { return localStorage.getItem(TOKEN_KEY) || ""; },
+    get repo() { return localStorage.getItem(REPO_KEY) || detectRepo(); },
+  };
+  const ghHeaders = (token) => ({ Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" });
+  function ghError(status) {
+    const e = new Error(
+      status === 401 ? "토큰이 올바르지 않거나 만료되었습니다."
+      : status === 403 ? "이 토큰에는 저장소에 쓸 권한이 없습니다. (Contents: Read and write 필요)"
+      : status === 404 ? "저장소나 data.js를 찾지 못했습니다. 저장소 이름과 토큰 권한을 확인해 주세요."
+      : `GitHub 오류 (${status})`
+    );
+    e.status = status;
+    return e;
+  }
+  async function api(path, { raw, headers, ...opt } = {}) {
+    const r = await fetch(`https://api.github.com/repos/${gh.repo}${path}`, {
+      ...opt,
+      cache: "no-store",
+      headers: { ...ghHeaders(gh.token), ...(opt.body ? { "Content-Type": "application/json" } : {}), ...headers },
+    });
+    if (!r.ok) throw ghError(r.status);
+    return raw ? r.text() : r.json();
+  }
+
+  function buildDataJs(members, games) {
+    const compact = (json) => json.replace(/\[\s*(-?[\d.]+(?:,\s*-?[\d.]+)*)\s*\]/g, (_, a) => `[${a.replace(/\s+/g, " ")}]`);
+    return (
+      "/* 골프범 정기 게임 기록 (페이지의 '기록하기 / 수정' 기능으로 저장된 파일)\n" +
+      " * course: 코스 / venue: 장소(실제로 모인 곳)\n" +
+      " * gHandi: 스코어카드의 G핸디 / handi: 수동 핸디(없으면 null)\n" +
+      " * scores: 홀별 타수 (총타만 입력했으면 null 이고 total 에 총타)\n" +
+      " * 핸디 대비 = (타수 - 파) - 핸디\n */\n\n" +
+      "// 닉네임 → 실명\nconst MEMBERS = " + JSON.stringify(members, null, 2) + ";\n\n" +
+      "const GAMES = " + compact(JSON.stringify(games, null, 2)) + ";\n"
+    );
+  }
+
+  // 사진 파일과 data.js를 한 커밋으로 올린다.
+  // data.js는 저장소의 최신본을 읽어 바뀐 게임만 바꿔 넣는다 (다른 사람이 그 사이 고친 게임은 유지).
+  async function commitToRepo(message, changes, images = []) {
+    const blobs = [];
+    for (const im of images) {
+      const b = await api("/git/blobs", { method: "POST", body: JSON.stringify({ content: im.base64, encoding: "base64" }) });
+      blobs.push({ path: im.path, mode: "100644", type: "blob", sha: b.sha });
+    }
+    for (let attempt = 0; ; attempt++) {
+      const head = (await api(`/git/ref/heads/${GITHUB_BRANCH}`)).object.sha;
+      const baseTree = (await api(`/git/commits/${head}`)).tree.sha;
+      const src = await api(`/contents/${DATA_PATH}?ref=${head}`, { raw: true, headers: { Accept: "application/vnd.github.raw" } });
+      const remote = new Function(src + "\nreturn { MEMBERS, GAMES };")();
+      const games = remote.GAMES.filter((g) => !changes[g.folder]?.deleted).map((g) => changes[g.folder] || g);
+      for (const [f, g] of Object.entries(changes)) if (!g.deleted && !games.some((x) => x.folder === f)) games.push(g);
+      games.sort((a, b) => b.date.localeCompare(a.date));
+      const tree = await api("/git/trees", {
+        method: "POST",
+        body: JSON.stringify({
+          base_tree: baseTree,
+          tree: [{ path: DATA_PATH, mode: "100644", type: "blob", content: buildDataJs(remote.MEMBERS, games) }, ...blobs],
+        }),
+      });
+      const commit = await api("/git/commits", { method: "POST", body: JSON.stringify({ message, tree: tree.sha, parents: [head] }) });
+      try {
+        await api(`/git/refs/heads/${GITHUB_BRANCH}`, { method: "PATCH", body: JSON.stringify({ sha: commit.sha }) });
+        return;
+      } catch (e) {
+        if (e.status !== 422 || attempt >= 2) throw e; // 그 사이 누가 먼저 저장함 → 최신본으로 다시
+      }
+    }
+  }
+
+  // 이 기기에만 있는 변경까지 함께 올린다
+  async function pushChanges(message, extra = {}, images = []) {
+    const changes = {};
+    for (const f of pendingFolders()) changes[f] = edits[f];
+    Object.assign(changes, extra);
+    await commitToRepo(message, changes, images);
+    const now = Date.now();
+    for (const [f, g] of Object.entries(changes)) {
+      edits[f] = g;
+      synced[f] = now;
+    }
+    saveEdits();
+  }
+
+  const netError = (err) => (err instanceof TypeError ? "GitHub에 연결하지 못했습니다. 네트워크를 확인해 주세요." : err.message);
+
+  // ── 사진 처리: 폰 사진을 웹용 크기로 줄인다 ──
+  async function loadImage(file) {
+    const url = URL.createObjectURL(file);
+    const im = new Image();
+    im.src = url;
+    try { await im.decode(); } catch { throw new Error(`사진을 읽지 못했습니다: ${file.name}`); }
+    return { im, url };
+  }
+  function toJpeg(im, w, h, sx = 0, sy = 0, sw = im.naturalWidth, sh = im.naturalHeight) {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(im, sx, sy, sw, sh, 0, 0, w, h);
+    return new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.82));
+  }
+  async function webVersion(file) {
+    const { im, url } = await loadImage(file);
+    const w = im.naturalWidth, h = im.naturalHeight;
+    const k = Math.min(1, PHOTO_EDGE / Math.max(w, h));
+    const blob = await toJpeg(im, Math.round(w * k), Math.round(h * k));
+    URL.revokeObjectURL(url);
+    return blob;
+  }
+  async function squareThumb(file) {
+    const { im, url } = await loadImage(file);
+    const w = im.naturalWidth, h = im.naturalHeight, s = Math.min(w, h);
+    const blob = await toJpeg(im, THUMB, THUMB, (w - s) / 2, Math.max(0, Math.min(h - s, (h - s) * 0.55)), s, s);
+    URL.revokeObjectURL(url);
+    return blob;
+  }
+  const toBase64 = (blob) =>
+    new Promise((ok, fail) => {
+      const r = new FileReader();
+      r.onload = () => ok(String(r.result).split(",")[1]);
+      r.onerror = () => fail(r.error);
+      r.readAsDataURL(blob);
+    });
+
+  // ── 기록하기 / 수정 창 ──
   const editor = $("editor");
-  let editing = null;
+  const body = $("ed-body");
+  let ed = null; // { folder, base, photo: File|null, cards: [{name}|{file, url}] }
 
-  function openEditor(folder) {
-    const g = allGames().find((x) => x.folder === folder);
-    editing = folder;
-    $("ed-err").textContent = "";
-    $("ed-reset").hidden = !edits[folder] || !!synced[folder];
-    const holeInputs = (p, pi, from) =>
-      [...Array(9)].map((_, k) => {
+  const val = (box, f) => box.querySelector(`[data-f="${f}"]`)?.value.trim() ?? "";
+  const holeInputs = (prefix, values, label) =>
+    [0, 9].map((from) => `
+      <p class="hole-cap">${from ? "후반 10–18" : "전반 1–9"}</p>
+      <div class="hole-grid">${[...Array(9)].map((_, k) => {
         const i = from + k;
-        return `<label>${i + 1}<input name="s-${pi}-${i}" type="number" inputmode="numeric" min="1" max="20" required value="${p.scores[i]}" aria-label="${esc(MEMBERS[p.nick] || p.nick)} ${i + 1}번 홀"></label>`;
-      }).join("");
+        return `<label>${i + 1}<input data-f="${prefix}" data-i="${i}" type="number" inputmode="numeric" enterkeyhint="next" min="1" max="20" value="${values?.[i] ?? ""}" aria-label="${esc(label)} ${i + 1}번 홀"></label>`;
+      }).join("")}</div>`).join("");
 
-    $("ed-body").innerHTML = `
-      <label class="f">날짜<input name="date" type="date" required value="${esc(g.date)}"></label>
-      <div class="two">
-        <label class="f">코스<input name="course" type="text" value="${esc(g.course)}"></label>
-        <label class="f">장소<input name="venue" type="text" value="${esc(g.venue)}"></label>
-      </div>
-      <p class="ed-h">선수별 핸디 · 타수</p>
-      ${g.players.map((p, pi) => `
-        <details class="ed-player">
-          <summary>${esc(MEMBERS[p.nick] || p.nick)} <span class="nick">${esc(p.nick)}</span><span class="tot" data-tot="${pi}">${sum(p.scores)}타</span></summary>
-          <div class="in">
-            <div class="two">
-              <label class="f">G핸디<input name="g-${pi}" type="number" inputmode="decimal" step="0.1" required value="${p.gHandi}"></label>
-              <label class="f">수동 핸디 (비우면 G핸디)<input name="h-${pi}" type="number" inputmode="decimal" step="0.1" value="${p.handi ?? ""}"></label>
-            </div>
-            <p class="hole-cap">전반 1–9</p><div class="hole-grid">${holeInputs(p, pi, 0)}</div>
-            <p class="hole-cap">후반 10–18</p><div class="hole-grid">${holeInputs(p, pi, 9)}</div>
+  function playerBlock(nick, p, selected, open) {
+    const entry = p && !p.scores && p.total != null ? "total" : "holes";
+    return `
+      <details class="ed-player" data-nick="${esc(nick)}" data-entry="${entry}" ${selected ? "" : "hidden"} ${open ? "open" : ""}>
+        <summary>${esc(nameOf(nick))} <span class="nick">${esc(nick)}</span><span class="tot"></span></summary>
+        <div class="in">
+          <div class="two">
+            <label class="f">G핸디<input data-f="g" type="number" step="0.1" value="${p?.gHandi ?? ""}" placeholder="없으면 비움"></label>
+            <label class="f">수동 핸디<input data-f="h" type="number" step="0.1" value="${p?.handi ?? ""}" placeholder="G핸디 대신 사용"></label>
           </div>
-        </details>`).join("")}
+          <div class="seg small" role="group" aria-label="타수 입력 방식">
+            <button type="button" data-entry="holes" aria-pressed="${entry === "holes"}">홀별 입력</button>
+            <button type="button" data-entry="total" aria-pressed="${entry === "total"}">총타만 입력</button>
+          </div>
+          <div data-pane="holes" ${entry === "holes" ? "" : "hidden"}>${holeInputs("s", p?.scores, nameOf(nick))}</div>
+          <div data-pane="total" ${entry === "total" ? "" : "hidden"}>
+            <label class="f">총타<input data-f="total" type="number" inputmode="numeric" min="18" max="200" value="${p?.scores ? "" : p?.total ?? ""}"></label>
+          </div>
+        </div>
+      </details>`;
+  }
+
+  const pickChip = (nick, on) =>
+    `<button type="button" class="pick" data-pick="${esc(nick)}" aria-pressed="${on}">${esc(nameOf(nick))}</button>`;
+
+  function ghBox() {
+    return `
       <details class="ed-player gh-box" ${gh.token ? "" : "open"}>
         <summary>공용 저장 설정<span class="tot" id="gh-state"></span></summary>
         <div class="in">
-          <p class="hint">GitHub 토큰을 등록한 기기에서 저장하면 모두에게 반영됩니다. 토큰은 이 기기에만 저장됩니다.</p>
+          <p class="hint">GitHub 토큰을 등록한 기기에서 저장하면 사진과 기록이 저장소에 바로 올라가 모두에게 보입니다. 토큰은 이 기기에만 저장됩니다.</p>
           <label class="f">저장소 (소유자/이름)<input id="gh-repo" type="text" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="owner/golfbum" value="${esc(gh.repo)}"></label>
           <label class="f">GitHub 토큰<input id="gh-token" type="password" autocomplete="off" placeholder="${gh.token ? "등록됨 · 바꾸려면 새 토큰 입력" : "github_pat_…"}"></label>
           <div class="actions left">
@@ -379,20 +489,157 @@
           <p class="err" id="gh-msg" role="status"></p>
         </div>
       </details>`;
-    ghState();
-    editor.showModal();
   }
-
   const ghState = () => ($("gh-state").textContent = gh.token ? "토큰 등록됨" : "토큰 없음 · 이 기기에만 저장");
 
-  $("ed-body").addEventListener("click", async (e) => {
-    const act = e.target.dataset?.gh;
-    if (!act) return;
+  function renderCards() {
+    const thumbs = ed.cards.map((c, i) => `
+      <span class="card-thumb">
+        <img src="${c.file ? c.url : img(ed.base, c.name)}" alt="스코어카드 ${i + 1}">
+        <button type="button" data-card-del="${i}" aria-label="스코어카드 ${i + 1} 빼기">×</button>
+      </span>`).join("");
+    $("ed-cards").innerHTML = thumbs || '<span class="hint">아직 없음</span>';
+  }
+  function renderPhoto() {
+    const src = ed.photo ? ed.photoUrl : ed.base?.photo ? img(ed.base, ed.base.photo, true) : "";
+    $("ed-photo").innerHTML = src ? `<img src="${src}" alt="단체사진 미리보기">` : '<span class="hint">사진 없음</span>';
+  }
+
+  function openEditor(folder) {
+    const g = folder ? findGame(folder) : null;
+    const latest = allGames()[0];
+    ed = { folder, base: g, photo: null, photoUrl: "", cards: g ? g.scorecards.map((name) => ({ name })) : [] };
+    const players = g ? g.players : [];
+    // 선택 버튼은 멤버 순서, 선수 입력칸은 기존 선수 순서를 지킨다 (그래야 손대지 않은 게임이 '수정됨'이 되지 않는다)
+    const nicks = [...Object.keys(MEMBERS), ...players.map((p) => p.nick).filter((n) => !(n in MEMBERS))];
+    const blockOrder = [...players.map((p) => p.nick), ...nicks.filter((n) => !players.some((p) => p.nick === n))];
+    const playerOf = (n) => players.find((p) => p.nick === n);
+
+    $("ed-title").textContent = g ? "게임 수정" : "새 게임 기록";
+    $("ed-err").textContent = "";
+    $("ed-reset").hidden = !g || !edits[folder] || !!synced[folder];
+    $("ed-delete").hidden = !g;
+    body.innerHTML = `
+      <label class="f">날짜<input data-f="date" type="date" required value="${esc(g ? g.date : today())}"></label>
+      <div class="two">
+        <label class="f">코스<input data-f="course" type="text" value="${esc(g ? g.course : latest?.course)}" placeholder="스크린이면 가상 코스"></label>
+        <label class="f">장소<input data-f="venue" type="text" value="${esc(g ? g.venue : latest?.venue)}" placeholder="모인 곳"></label>
+      </div>
+
+      <p class="ed-h">사진</p>
+      <div class="photo-row">
+        <div class="photo-prev" id="ed-photo"></div>
+        <label class="btn file">단체사진 ${g?.photo ? "바꾸기" : "선택"}<input id="ed-photo-in" type="file" accept="image/*"></label>
+      </div>
+      <div class="cards-row" id="ed-cards"></div>
+      <label class="btn file">스코어카드 사진 추가<input id="ed-cards-in" type="file" accept="image/*" multiple></label>
+
+      <p class="ed-h">참가자 <span class="hint">눌러서 선택</span></p>
+      <div class="picks" id="ed-picks">${nicks.map((n) => pickChip(n, !!playerOf(n))).join("")}</div>
+      <div class="guest">
+        <input id="ed-guest" type="text" placeholder="게스트 이름" autocomplete="off">
+        <button type="button" class="btn" id="ed-guest-add">추가</button>
+      </div>
+      <div id="ed-players">${blockOrder.map((n) => playerBlock(n, playerOf(n), !!playerOf(n), false)).join("")}</div>
+
+      <details class="ed-player par-box">
+        <summary>파 설정<span class="tot" id="par-tot"></span></summary>
+        <div class="in">${holeInputs("par", g ? g.par : latest?.par || Array(18).fill(4), "파")}</div>
+      </details>
+      ${ghBox()}`;
+    renderPhoto();
+    renderCards();
+    ghState();
+    body.querySelectorAll(".ed-player[data-nick]").forEach(updateTotal);
+    updateParTotal();
+    editor.showModal();
+    body.scrollTop = 0;
+  }
+
+  function updateTotal(box) {
+    const t = box.dataset.entry === "holes"
+      ? [...box.querySelectorAll('[data-f="s"]')].map((i) => Number(i.value) || 0)
+      : [Number(val(box, "total")) || 0];
+    const n = sum(t);
+    box.querySelector(".tot").textContent = n ? `${n}타` : "입력 전";
+  }
+  function updateParTotal() {
+    $("par-tot").textContent = "파 " + sum([...body.querySelectorAll('[data-f="par"]')].map((i) => Number(i.value) || 0));
+  }
+
+  body.addEventListener("input", (e) => {
+    const t = e.target;
+    const box = t.closest(".ed-player[data-nick]");
+    if (t.dataset.f === "par") updateParTotal();
+    if (box) updateTotal(box);
+    // 한 자리 타수(2~9)를 치면 다음 홀로 넘어간다. 1은 10타 이상일 수 있어 기다린다.
+    if ((t.dataset.f === "s" || t.dataset.f === "par") && (/^[2-9]$/.test(t.value) || t.value.length >= 2)) {
+      const list = [...t.closest(".in").querySelectorAll(`[data-f="${t.dataset.f}"]`)];
+      const next = list[list.indexOf(t) + 1];
+      next ? next.focus() : t.blur();
+    }
+  });
+
+  body.addEventListener("change", (e) => {
+    if (e.target.id === "ed-photo-in" && e.target.files[0]) {
+      if (ed.photoUrl) URL.revokeObjectURL(ed.photoUrl);
+      ed.photo = e.target.files[0];
+      ed.photoUrl = URL.createObjectURL(ed.photo);
+      renderPhoto();
+    }
+    if (e.target.id === "ed-cards-in") {
+      for (const file of e.target.files) ed.cards.push({ file, url: URL.createObjectURL(file) });
+      e.target.value = "";
+      renderCards();
+    }
+  });
+
+  body.addEventListener("click", async (e) => {
+    const t = e.target;
+    if (t.dataset.pick != null) {
+      const on = t.getAttribute("aria-pressed") !== "true";
+      t.setAttribute("aria-pressed", on);
+      const box = [...body.querySelectorAll(".ed-player[data-nick]")].find((b) => b.dataset.nick === t.dataset.pick);
+      box.hidden = !on;
+      box.open = on;
+      return;
+    }
+    if (t.dataset.entry && t.closest(".ed-player")) {
+      const box = t.closest(".ed-player");
+      box.dataset.entry = t.dataset.entry;
+      box.querySelectorAll("[data-entry]").forEach((b) => b.setAttribute("aria-pressed", b === t));
+      box.querySelectorAll("[data-pane]").forEach((p) => (p.hidden = p.dataset.pane !== t.dataset.entry));
+      updateTotal(box);
+      return;
+    }
+    if (t.dataset.cardDel != null) {
+      const [c] = ed.cards.splice(Number(t.dataset.cardDel), 1);
+      if (c.url) URL.revokeObjectURL(c.url);
+      renderCards();
+      return;
+    }
+    if (t.id === "ed-guest-add") {
+      const nick = $("ed-guest").value.trim();
+      const exists = [...body.querySelectorAll(".ed-player[data-nick]")].some((b) => b.dataset.nick === nick || nameOf(b.dataset.nick) === nick);
+      if (!nick || exists) {
+        $("ed-guest").focus();
+        return;
+      }
+      $("ed-picks").insertAdjacentHTML("beforeend", pickChip(nick, true));
+      $("ed-players").insertAdjacentHTML("beforeend", playerBlock(nick, null, true, true));
+      updateTotal($("ed-players").lastElementChild);
+      $("ed-guest").value = "";
+      return;
+    }
+    if (t.dataset.gh) return ghAction(t);
+  });
+
+  async function ghAction(t) {
     const msg = $("gh-msg");
     msg.className = "err";
-    if (act === "clear") {
+    if (t.dataset.gh === "clear") {
       localStorage.removeItem(TOKEN_KEY);
-      e.target.hidden = true;
+      t.hidden = true;
       msg.textContent = "토큰을 지웠습니다.";
       return ghState();
     }
@@ -408,90 +655,244 @@
       localStorage.setItem(TOKEN_KEY, token);
       localStorage.setItem(REPO_KEY, repo);
       $("gh-token").value = "";
+      body.querySelector('[data-gh="clear"]').hidden = false;
       msg.className = "err ok";
       msg.textContent = "등록했습니다. 이제 저장하면 모두에게 반영됩니다.";
       ghState();
     } catch (err) {
-      msg.textContent = err instanceof TypeError ? "GitHub에 연결하지 못했습니다. 네트워크를 확인해 주세요." : err.message;
+      msg.textContent = netError(err);
     }
-  });
+  }
 
-  $("ed-body").addEventListener("input", (e) => {
-    const m = /^s-(\d+)-/.exec(e.target.name || "");
-    if (!m) return;
-    const total = sum([...$("ed-body").querySelectorAll(`input[name^="s-${m[1]}-"]`)].map((i) => Number(i.value) || 0));
-    $("ed-body").querySelector(`[data-tot="${m[1]}"]`).textContent = total + "타";
-  });
+  function folderFor(date) {
+    const base = date.slice(2).replace(/-/g, "");
+    const used = new Set([...GAMES.map((g) => g.folder), ...Object.keys(edits)]);
+    let f = base;
+    for (let n = 2; used.has(f); n++) f = `${base}-${n}`;
+    return f;
+  }
+
+  // 폼 → 게임 객체. 잘못된 칸이 있으면 그 칸으로 이동하고 null
+  function readForm() {
+    const fail = (msg, el) => {
+      $("ed-err").textContent = msg;
+      if (el) {
+        const d = el.closest("details");
+        if (d) d.open = true;
+        el.focus();
+      }
+      return null;
+    };
+    const dateEl = body.querySelector('[data-f="date"]');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateEl.value)) return fail("날짜를 입력해 주세요.", dateEl);
+
+    const par = [];
+    for (const el of body.querySelectorAll('[data-f="par"]')) {
+      const v = Number(el.value);
+      if (!Number.isInteger(v) || v < 3 || v > 6) return fail(`파 설정: ${Number(el.dataset.i) + 1}번 홀 파를 3~6으로 입력해 주세요.`, el);
+      par.push(v);
+    }
+
+    const players = [];
+    for (const box of body.querySelectorAll(".ed-player[data-nick]:not([hidden])")) {
+      const nick = box.dataset.nick, who = nameOf(nick);
+      const gEl = box.querySelector('[data-f="g"]'), hEl = box.querySelector('[data-f="h"]');
+      for (const el of [gEl, hEl]) if (el.value !== "" && !Number.isFinite(Number(el.value))) return fail(`${who}: 핸디를 숫자로 입력해 주세요.`, el);
+      const p = { nick, gHandi: gEl.value === "" ? null : Number(gEl.value), handi: hEl.value === "" ? null : Number(hEl.value), scores: null };
+      if (box.dataset.entry === "holes") {
+        p.scores = [];
+        for (const el of box.querySelectorAll('[data-f="s"]')) {
+          const v = Number(el.value);
+          if (el.value === "" || !Number.isInteger(v) || v < 1 || v > 20) return fail(`${who}: ${Number(el.dataset.i) + 1}번 홀 타수를 입력해 주세요. (1~20)`, el);
+          p.scores.push(v);
+        }
+      } else {
+        const el = box.querySelector('[data-f="total"]'), v = Number(el.value);
+        if (el.value === "" || !Number.isInteger(v) || v < 18 || v > 200) return fail(`${who}: 총타를 입력해 주세요.`, el);
+        p.total = v;
+      }
+      players.push(p);
+    }
+    if (!players.length) return fail("참가자를 한 명 이상 선택해 주세요.", body.querySelector(".pick"));
+
+    return {
+      date: dateEl.value,
+      course: val(body, "course"),
+      venue: val(body, "venue"),
+      par,
+      players,
+    };
+  }
 
   $("ed-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     $("ed-err").textContent = "";
-    const f = e.target.elements;
-    const base = allGames().find((x) => x.folder === editing);
-    const fail = (msg, el) => {
-      $("ed-err").textContent = msg;
-      if (el) { const d = el.closest("details"); if (d) d.open = true; el.focus(); }
-    };
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date.value)) return fail("날짜를 입력해 주세요.", f.date);
+    const form = readForm();
+    if (!form) return;
 
-    const players = [];
-    for (const [pi, p] of base.players.entries()) {
-      const who = MEMBERS[p.nick] || p.nick;
-      const gEl = f[`g-${pi}`], hEl = f[`h-${pi}`];
-      if (gEl.value === "" || !Number.isFinite(Number(gEl.value))) return fail(`${who}: G핸디를 숫자로 입력해 주세요.`, gEl);
-      if (hEl.value !== "" && !Number.isFinite(Number(hEl.value))) return fail(`${who}: 수동 핸디를 숫자로 입력해 주세요.`, hEl);
-      const scores = [];
-      for (let i = 0; i < 18; i++) {
-        const el = f[`s-${pi}-${i}`];
-        const v = Number(el.value);
-        if (!Number.isInteger(v) || v < 1 || v > 20) return fail(`${who}: ${i + 1}번 홀 타수를 1~20 사이 숫자로 입력해 주세요.`, el);
-        scores.push(v);
-      }
-      players.push({ ...p, gHandi: Number(gEl.value), handi: hEl.value === "" ? null : Number(hEl.value), scores });
+    const base = ed.base;
+    const folder = ed.folder || folderFor(form.date);
+    const stamp = Date.now().toString(36);
+    const images = []; // { path, blob }
+    const webPath = (name) => `games/${folder}/web/${name}`;
+
+    // 사진 이름: 새 게임은 기본 이름, 기존 게임에서 바꾸거나 더하면 캐시에 걸리지 않게 새 이름
+    let photo = base?.photo ?? null;
+    let thumb = base?.thumb;
+    const newCards = ed.cards.filter((c) => c.file);
+    const hasPhotos = !!ed.photo || newCards.length > 0;
+    if (hasPhotos && !gh.token) {
+      $("ed-err").textContent = "사진을 올리려면 아래 ‘공용 저장 설정’에서 토큰을 먼저 등록해 주세요.";
+      const box = body.querySelector(".gh-box");
+      box.open = true;
+      box.scrollIntoView({ block: "center" });
+      return;
     }
 
-    edits[editing] = { ...base, date: f.date.value, course: f.course.value.trim(), venue: f.venue.value.trim(), players };
-    const wasSynced = !!synced[editing];
-    delete synced[editing];
-    // 원본과 같아졌으면 수정 기록을 남기지 않는다 (이미 공용 저장한 적이 있으면 되돌린 것도 다시 올려야 한다)
-    if (!wasSynced && same(edits[editing], original(editing))) delete edits[editing];
+    const btn = e.target.querySelector('[type="submit"]');
+    const busy = (text) => { btn.disabled = true; btn.textContent = text; };
+    const idle = () => { btn.disabled = false; btn.textContent = "저장"; };
+
+    try {
+      if (hasPhotos) {
+        busy("사진 줄이는 중…");
+        if (ed.photo) {
+          photo = base?.photo ? `단체사진-${stamp}.jpg` : "단체사진.jpg";
+          const t = base?.photo ? `thumb-${stamp}.jpg` : "thumb.jpg";
+          thumb = t === "thumb.jpg" ? undefined : t;
+          images.push({ path: webPath(photo), blob: await webVersion(ed.photo) });
+          images.push({ path: webPath(t), blob: await squareThumb(ed.photo) });
+        }
+        let n = 0;
+        for (const c of ed.cards) {
+          if (!c.file) continue;
+          n++;
+          c.name = base ? `스코어카드-${stamp}-${n}.jpg` : `스코어카드${n}.jpg`;
+          images.push({ path: webPath(c.name), blob: await webVersion(c.file) });
+        }
+      }
+    } catch (err) {
+      idle();
+      $("ed-err").textContent = err.message;
+      return;
+    }
+
+    const game = {
+      date: form.date,
+      folder,
+      course: form.course,
+      venue: form.venue,
+      photo,
+      ...(thumb ? { thumb } : {}),
+      scorecards: ed.cards.map((c) => c.name),
+      par: form.par,
+      players: form.players,
+    };
+    // 기존 게임은 원래 키 순서를 지켜야 '바뀐 것 없음'을 알아챌 수 있다
+    const next = base ? Object.assign({ ...base }, game) : game;
+    if (base && !thumb) delete next.thumb;
+
+    const isNew = !base;
+    const label = `${isNew ? "기록 추가" : "기록 수정"}: ${folder}`;
+
+    if (images.length) {
+      // 사진이 있으면 커밋에 성공한 뒤에만 이 기기에 반영한다 (실패하면 없는 사진을 가리키게 되므로)
+      try {
+        busy(`올리는 중… (사진 ${images.length}장)`);
+        const payload = [];
+        for (const im of images) payload.push({ path: im.path, base64: await toBase64(im.blob) });
+        await pushChanges(label, { [folder]: next }, payload);
+        for (const im of images) localSrc[`${folder}/${im.path.split("/").pop()}`] = URL.createObjectURL(im.blob);
+      } catch (err) {
+        idle();
+        $("ed-err").textContent = "저장하지 못했습니다. " + netError(err);
+        return;
+      }
+      idle();
+      editor.close();
+      render();
+      flash(isNew ? "기록을 올렸습니다. 다른 사람 화면에는 1~2분 안에 보입니다." : "수정 내용을 올렸습니다.");
+      return;
+    }
+
+    // 사진 변경 없음: 이 기기에 먼저 저장하고, 토큰이 있으면 공용 저장
+    const wasSynced = !!synced[folder];
+    edits[folder] = next;
+    delete synced[folder];
+    if (!wasSynced && base && same(next, original(folder))) {
+      delete edits[folder];
+      if (!pendingFolders().length) {
+        saveEdits();
+        render();
+        editor.close();
+        return flash("바뀐 내용이 없습니다.");
+      }
+    }
     saveEdits();
     render();
 
     if (gh.token && gh.repo && pendingFolders().length) {
-      const btn = e.target.querySelector('[type="submit"]');
-      btn.disabled = true;
-      btn.textContent = "공용 저장 중…";
+      busy("공용 저장 중…");
       try {
-        await pushEdits();
+        await pushChanges(label);
       } catch (err) {
-        $("ed-err").textContent =
-          "이 기기에는 저장했지만 공용 저장에 실패했습니다. " +
-          (err instanceof TypeError ? "네트워크를 확인하고 다시 저장해 주세요." : err.message);
-        return;
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "저장";
+        idle();
         render();
+        $("ed-err").textContent = "이 기기에는 저장했지만 공용 저장에 실패했습니다. " + netError(err);
+        return;
       }
+      render();
     }
+    idle();
     editor.close();
+    flash(gh.token ? "저장했습니다." : "이 기기에 저장했습니다. 모두에게 보이려면 토큰을 등록해 주세요.");
   });
 
   $("ed-reset").addEventListener("click", () => {
     if (!confirm("이 기기에서 수정한 내용을 지우고 원래 기록으로 되돌릴까요?")) return;
-    delete edits[editing];
+    delete edits[ed.folder];
     saveEdits();
     editor.close();
     render();
   });
 
-  // ── 내보내기: 수정 내용을 반영한 data.js ──
+  $("ed-delete").addEventListener("click", async () => {
+    const g = ed.base;
+    if (!gh.token) {
+      $("ed-err").textContent = "게임을 지우려면 ‘공용 저장 설정’에서 토큰을 먼저 등록해 주세요.";
+      return;
+    }
+    if (!confirm(`${g.date} 게임 기록을 지울까요?\n모두의 화면에서 사라집니다. (사진 파일은 저장소에 남습니다)`)) return;
+    const btn = $("ed-delete");
+    btn.disabled = true;
+    try {
+      await pushChanges(`기록 삭제: ${g.folder}`, { [g.folder]: { folder: g.folder, deleted: true } });
+    } catch (err) {
+      btn.disabled = false;
+      $("ed-err").textContent = "지우지 못했습니다. " + netError(err);
+      return;
+    }
+    btn.disabled = false;
+    editor.close();
+    render();
+    flash("기록을 지웠습니다.");
+  });
+
+  // ── 알림 ──
+  let flashTimer;
+  function flash(text) {
+    const el = $("flash");
+    el.textContent = text;
+    el.hidden = false;
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => (el.hidden = true), 4000);
+  }
+
+  // ── 내보내기: 이 기기의 변경을 반영한 data.js ──
   document.addEventListener("click", (e) => {
     if (e.target.id !== "export") return;
-    const text = buildDataJs(MEMBERS, allGames());
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
+    a.href = URL.createObjectURL(new Blob([buildDataJs(MEMBERS, allGames())], { type: "text/javascript" }));
     a.download = "data.js";
     a.click();
     URL.revokeObjectURL(a.href);
