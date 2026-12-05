@@ -20,23 +20,6 @@ const MEMBERS = {
 
 const GAMES = [
   {
-    "date": "2026-12-05",
-    "folder": "261205",
-    "course": "써닝포인트 CC",
-    "venue": "상갈 다올",
-    "photo": null,
-    "scorecards": [],
-    "par": [4, 3, 5, 4, 3, 4, 4, 4, 6, 4, 4, 3, 4, 5, 4, 3, 4, 5],
-    "players": [
-      {
-        "nick": "제이디랩",
-        "gHandi": null,
-        "handi": null,
-        "scores": [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
-      }
-    ]
-  },
-  {
     "date": "2026-10-25",
     "folder": "261025",
     "course": "써닝포인트 CC",
