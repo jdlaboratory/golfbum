@@ -144,7 +144,7 @@
   const modes = {}; // 게임(folder)별 순위 기준
 
   function gameCard(g) {
-    const mode = modes[g.folder] || DEFAULT_MODE;
+    const mode = modes[g.folder] || g.rank || DEFAULT_MODE;
     const handiMode = mode === "handi";
     const key = handiMode ? "net" : "total";
     const rows = compute(g).sort((a, b) => a[key] - b[key] || a.total - b.total);
@@ -412,6 +412,7 @@
       " * course: 코스 / venue: 장소(실제로 모인 곳)\n" +
       " * gHandi: 스코어카드의 G핸디 / handi: 수동 핸디(없으면 null)\n" +
       " * scores: 홀별 타수 (총타만 입력했으면 null 이고 total 에 총타)\n" +
+      " * rank: 처음 보여줄 순위 (\"score\" = 점수 순위, 없으면 핸디 적용 순위)\n" +
       " * 핸디 대비 = (타수 - 파) - 핸디\n */\n\n" +
       "// 닉네임 → 실명\nconst MEMBERS = " + JSON.stringify(members, null, 2) + ";\n\n" +
       "const GAMES = " + compact(JSON.stringify(games, null, 2)) + ";\n"
@@ -613,6 +614,11 @@
         <label class="f">코스<input data-f="course" type="text" value="${esc(g ? g.course : latest?.course)}" placeholder="스크린이면 가상 코스"></label>
         <label class="f">장소<input data-f="venue" type="text" value="${esc(g ? g.venue : latest?.venue)}" placeholder="모인 곳"></label>
       </div>
+      <p class="ed-h">처음 보여줄 순위</p>
+      <div class="seg small" role="group" aria-label="처음 보여줄 순위" id="ed-rank">
+        <button type="button" data-rank="handi" aria-pressed="${(g?.rank || DEFAULT_MODE) === "handi"}">핸디 적용 순위</button>
+        <button type="button" data-rank="score" aria-pressed="${(g?.rank || DEFAULT_MODE) === "score"}">점수 순위</button>
+      </div>
 
       <p class="ed-h">사진</p>
       <div class="photo-row">
@@ -692,6 +698,10 @@
       const box = [...body.querySelectorAll(".ed-player[data-nick]")].find((b) => b.dataset.nick === t.dataset.pick);
       box.hidden = !on;
       box.open = on;
+      return;
+    }
+    if (t.dataset.rank) {
+      $("ed-rank").querySelectorAll("[data-rank]").forEach((b) => b.setAttribute("aria-pressed", b === t));
       return;
     }
     if (t.dataset.entry && t.closest(".ed-player")) {
@@ -993,6 +1003,7 @@
       date: dateEl.value,
       course: val(body, "course"),
       venue: val(body, "venue"),
+      rank: $("ed-rank").querySelector('[aria-pressed="true"]').dataset.rank,
       par,
       players,
     };
@@ -1082,8 +1093,12 @@
     // 기존 게임은 원래 키 순서를 지켜야 '바뀐 것 없음'을 알아챌 수 있다
     const next = base ? Object.assign({ ...base }, game) : game;
     if (base && !thumb) delete next.thumb;
+    // 기본값(핸디 적용 순위)이면 저장하지 않는다 → 기존 기록은 그대로 '바뀐 것 없음'
+    if (form.rank === DEFAULT_MODE) delete next.rank;
+    else next.rank = form.rank;
 
     const isNew = !base;
+    delete modes[folder]; // 카드에서 잠깐 바꿔 본 순위 대신 새로 정한 기본 순위를 보여준다
     const label = `${isNew ? "기록 추가" : "기록 수정"}: ${folder}`;
 
     if (images.length) {
