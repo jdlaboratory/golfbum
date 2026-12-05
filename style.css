@@ -125,6 +125,8 @@ summary {
 summary::-webkit-details-marker { display: none; }
 summary::before { content: "▸"; transition: transform .15s; }
 details[open] > summary::before { transform: rotate(90deg); }
+.holes-sec { margin-top: 14px; }
+.holes-h { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--green); }
 
 .holes-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--line); border-radius: 8px; }
 .holes { font-size: 13px; min-width: 660px; }

@@ -125,7 +125,7 @@
         return `<tr><td class="who">${esc(r.name)}</td>${cells.join("")}<td class="sum">${inn(r.scores)}</td><td class="sum">${r.total}</td></tr>`;
       })
       .join("");
-    return `<details><summary>홀별 스코어</summary>
+    return `<section class="holes-sec"><p class="holes-h">홀별 스코어</p>
       <div class="holes-wrap"><table class="holes">
         <thead><tr><th class="who">HOLE</th>${head.join("")}<th>IN</th><th>계</th></tr></thead>
         <tbody>
@@ -138,7 +138,7 @@
         <span><span class="s eagle">2</span>이글 이상</span>
         <span><span class="s bogey">5</span>보기</span>
         <span><span class="s double">6</span>더블보기 이상</span>
-      </div></details>`;
+      </div></section>`;
   }
 
   const modes = {}; // 게임(folder)별 순위 기준
@@ -207,15 +207,10 @@
   const root = $("games");
 
   function render() {
-    const open = new Set([...root.querySelectorAll("details[open]")].map((d) => d.closest(".game").dataset.folder));
     const games = allGames();
     root.innerHTML = games.length
       ? games.map(gameCard).join("")
       : '<p class="empty-list">아직 기록이 없습니다. 위의 ‘기록하기’로 첫 게임을 올려 주세요.</p>';
-    root.querySelectorAll(".game").forEach((c) => {
-      const d = c.querySelector("details");
-      if (d) d.open = open.has(c.dataset.folder);
-    });
 
     const n = pendingFolders().length;
     const note = $("local-note");
@@ -421,7 +416,8 @@
 
   // 사진 파일과 data.js를 한 커밋으로 올린다.
   // data.js는 저장소의 최신본을 읽어 바뀐 게임만 바꿔 넣는다 (다른 사람이 그 사이 고친 게임은 유지).
-  async function commitToRepo(message, changes, images = []) {
+  // og: 문자열이면 index.html 의 og:image 주소를 og.jpg?v=<og> 로 바꿔, 카톡 등이 새 이미지로 받아 가게 한다.
+  async function commitToRepo(message, changes, images = [], og = null) {
     const blobs = [];
     for (const im of images) {
       const b = await api("/git/blobs", { method: "POST", body: JSON.stringify({ content: im.base64, encoding: "base64" }) });
@@ -435,12 +431,15 @@
       const games = remote.GAMES.filter((g) => !changes[g.folder]?.deleted).map((g) => changes[g.folder] || g);
       for (const [f, g] of Object.entries(changes)) if (!g.deleted && !games.some((x) => x.folder === f)) games.push(g);
       games.sort((a, b) => b.date.localeCompare(a.date));
+      const files = [{ path: DATA_PATH, mode: "100644", type: "blob", content: buildDataJs(remote.MEMBERS, games) }];
+      if (og) {
+        const html = await api(`/contents/index.html?ref=${head}`, { raw: true, headers: { Accept: "application/vnd.github.raw" } });
+        const next = html.replace(/(og\.jpg)(\?v=[^"]*)?"/g, `$1?v=${og}"`);
+        if (next !== html) files.push({ path: "index.html", mode: "100644", type: "blob", content: next });
+      }
       const tree = await api("/git/trees", {
         method: "POST",
-        body: JSON.stringify({
-          base_tree: baseTree,
-          tree: [{ path: DATA_PATH, mode: "100644", type: "blob", content: buildDataJs(remote.MEMBERS, games) }, ...blobs],
-        }),
+        body: JSON.stringify({ base_tree: baseTree, tree: [...files, ...blobs] }),
       });
       const commit = await api("/git/commits", { method: "POST", body: JSON.stringify({ message, tree: tree.sha, parents: [head] }) });
       try {
@@ -453,11 +452,11 @@
   }
 
   // 이 기기에만 있는 변경까지 함께 올린다
-  async function pushChanges(message, extra = {}, images = []) {
+  async function pushChanges(message, extra = {}, images = [], og = null) {
     const changes = {};
     for (const f of pendingFolders()) changes[f] = edits[f];
     Object.assign(changes, extra);
-    await commitToRepo(message, changes, images);
+    await commitToRepo(message, changes, images, og);
     const now = Date.now();
     for (const [f, g] of Object.entries(changes)) {
       edits[f] = g;
@@ -500,6 +499,41 @@
     URL.revokeObjectURL(url);
     return blob;
   }
+  // 공유 미리보기 이미지(og.jpg, 1200x630). tools/make_og_image.py 와 같은 모양:
+  // 왼쪽 초록 패널에 제목, 오른쪽에 단체사진(사람들이 있는 가운데 아래쪽).
+  async function ogImage(file) {
+    const W = 1200, H = 630, PANEL = 470, GREEN = "rgb(29,75,53)", CREAM = "rgb(244,241,228)", SUB = "rgb(178,199,185)";
+    const { im, url } = await loadImage(file);
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.fillStyle = GREEN;
+    ctx.fillRect(0, 0, W, H);
+    const w = im.naturalWidth, h = im.naturalHeight, aspect = (W - PANEL) / H;
+    const sw = Math.min(w, h * aspect), sh = sw / aspect;
+    ctx.drawImage(im, (w - sw) * 0.5, (h - sh) * 0.62, sw, sh, PANEL, 0, W - PANEL, H);
+    URL.revokeObjectURL(url);
+
+    const font = (px) => `800 ${px}px "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif`;
+    const x = 64;
+    ctx.textBaseline = "top";
+    ctx.fillStyle = CREAM;
+    ctx.fillRect(x, 150, 6, 250);
+    ctx.fillStyle = SUB;
+    ctx.font = font(26);
+    ctx.fillText("G O L F B U M", x + 30, 150);
+    ctx.fillStyle = CREAM;
+    ctx.font = font(78);
+    ctx.fillText("정기 게임", x + 30, 205);
+    ctx.fillText("기록", x + 30, 305);
+    ctx.fillStyle = SUB;
+    ctx.font = font(24);
+    ctx.fillText("날짜별 스코어 · 핸디 적용 순위", x + 30, 500);
+    return new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.88));
+  }
+
   const toBase64 = (blob) =>
     new Promise((ok, fail) => {
       const r = new FileReader();
@@ -1040,6 +1074,7 @@
     const folder = ed.folder || folderFor(form.date);
     const stamp = Date.now().toString(36);
     const images = []; // { path, blob }
+    let ogBlob = null; // 공유 미리보기 이미지(og.jpg)
     const webPath = (name) => `games/${folder}/web/${name}`;
 
     // 사진 이름: 새 게임은 기본 이름, 기존 게임에서 바꾸거나 더하면 캐시에 걸리지 않게 새 이름
@@ -1064,6 +1099,8 @@
           thumb = t === "thumb.jpg" ? undefined : t;
           images.push({ path: webPath(photo), blob: await webVersion(ed.photo) });
           images.push({ path: webPath(t), blob: await squareThumb(ed.photo) });
+          // 가장 최근 게임의 단체사진이면 공유 미리보기 이미지도 바꾼다
+          if (!allGames().some((g) => g.folder !== folder && g.date > form.date)) ogBlob = await ogImage(ed.photo);
         }
         let n = 0;
         for (const c of ed.cards) {
@@ -1107,7 +1144,8 @@
         busy(`올리는 중… (사진 ${images.length}장)`);
         const payload = [];
         for (const im of images) payload.push({ path: im.path, base64: await toBase64(im.blob) });
-        await pushChanges(label, { [folder]: next }, payload);
+        if (ogBlob) payload.push({ path: "og.jpg", base64: await toBase64(ogBlob) });
+        await pushChanges(label, { [folder]: next }, payload, ogBlob ? `${folder}-${stamp}` : null);
         for (const im of images) localSrc[`${folder}/${im.path.split("/").pop()}`] = URL.createObjectURL(im.blob);
       } catch (err) {
         idle();
