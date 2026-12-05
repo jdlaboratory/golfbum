@@ -25,7 +25,7 @@ const GAMES = [
     "folder": "261205",
     "course": "군산 CC - 토너먼트",
     "venue": "오토허브",
-    "photo": "단체사진.jpg",
+    "photo": "단체사진-mxabzo3y.jpg",
     "scorecards": [
       "스코어카드1.jpg",
       "스코어카드2.jpg"
@@ -63,7 +63,8 @@ const GAMES = [
         "scores": [5, 5, 3, 4, 4, 4, 3, 3, 4, 4, 6, 4, 4, 6, 7, 4, 3, 5]
       }
     ],
-    "rank": "score"
+    "rank": "score",
+    "thumb": "thumb-mxabzo3y.jpg"
   },
   {
     "date": "2026-10-25",
