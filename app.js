@@ -1,17 +1,19 @@
 (() => {
-  // 주의: 이 비밀번호는 페이지 소스에 그대로 보인다. 실수 방지용이지 보안 장치가 아니다.
-  const EDIT_PASSWORD = "1324";
   const DEFAULT_MODE = "handi";
 
-  // 공용 저장: 기기에 등록한 GitHub 토큰으로 저장소에 바로 커밋한다.
-  // 토큰은 그 기기의 브라우저에만 저장되고 저장소에는 올라가지 않는다.
+  // 공용 저장: 저장소의 auth.json 에 GitHub 토큰이 '수정 비밀번호로 암호화된 채' 들어 있다.
+  // 비밀번호를 맞게 치면 토큰이 풀리고, 그 토큰으로 저장소에 바로 커밋한다.
+  // 비밀번호 자체는 어디에도 저장하지 않는다. (바꾸기: node tools/make_auth.mjs <새 비밀번호>)
   const GITHUB_BRANCH = "main";
+  const DEFAULT_REPO = "jdlaboratory/golfbum";
   const DATA_PATH = "data.js";
+  const AUTH_PATH = "auth.json";
   const STORE_KEY = "golfbum-edits-v1";
   const SYNC_KEY = "golfbum-synced-v1";
-  const TOKEN_KEY = "golfbum-gh-token";
-  const REPO_KEY = "golfbum-gh-repo";
+  const KEY_SS = "golfbum-key"; // sessionStorage: 비밀번호에서 만든 키 (탭을 닫으면 사라짐)
+  const TOKEN_SS = "golfbum-token"; // sessionStorage: 풀어낸 공용 토큰
   const SYNC_GRACE_MS = 15 * 60 * 1000;
+  ["golfbum-gh-token", "golfbum-gh-repo"].forEach((k) => localStorage.removeItem(k)); // 예전 기기별 토큰 방식
 
   // 폰에서 올리는 사진 크기 (tools/make_web_images.py 와 같은 기준)
   const PHOTO_EDGE = 2000;
@@ -214,7 +216,7 @@
     const note = $("local-note");
     note.hidden = !n;
     note.innerHTML = n
-      ? `이 기기에만 저장된 변경 ${n}건 · 기록 창의 ‘공용 저장 설정’에 토큰을 등록하고 다시 저장하면 모두에게 반영됩니다. (또는 <button type="button" class="link" id="export">data.js 내려받기</button>)`
+      ? `이 기기에만 저장된 변경 ${n}건 · 공용 토큰이 등록된 뒤 다시 저장하면 모두에게 반영됩니다. (또는 <button type="button" class="link" id="export">data.js 내려받기</button>)`
       : "";
   }
 
@@ -276,30 +278,70 @@
     b.addEventListener("click", () => b.closest("dialog").close())
   );
 
+  // ── 암호화: 비밀번호 → PBKDF2 → AES-GCM 키 ──
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const toB64 = (u8) => btoa(Array.from(u8, (b) => String.fromCharCode(b)).join(""));
+  const loadAuth = async () => {
+    const r = await fetch(`${AUTH_PATH}?t=${Date.now()}`, { cache: "no-store" });
+    if (!r.ok) throw new Error("auth.json을 불러오지 못했습니다.");
+    return r.json();
+  };
+  async function deriveRaw(password, auth) {
+    const base = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+    return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt: fromB64(auth.salt), iterations: auth.iter, hash: "SHA-256" }, base, 256));
+  }
+  const aesKey = (raw) => crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  const decryptText = async (key, box) =>
+    dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(box.iv) }, key, fromB64(box.ct)));
+  async function encryptText(key, text) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(text)));
+    return { iv: toB64(iv), ct: toB64(ct) };
+  }
+  const sessionKey = () => aesKey(fromB64(sessionStorage.getItem(KEY_SS)));
+
   // ── 비밀번호 ──
   const pw = $("pw");
-  let unlocked = sessionStorage.getItem("golfbum-unlocked") === "1";
   let afterUnlock = null;
+  const isUnlocked = () => !!sessionStorage.getItem(KEY_SS);
 
   function unlockThen(fn) {
-    if (unlocked) return fn();
+    if (isUnlocked()) return fn();
     afterUnlock = fn;
     $("pw-input").value = "";
     $("pw-err").textContent = "";
     pw.showModal();
     $("pw-input").focus();
   }
-  $("pw-form").addEventListener("submit", (e) => {
+  $("pw-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    if ($("pw-input").value !== EDIT_PASSWORD) {
-      $("pw-err").textContent = "비밀번호가 맞지 않습니다.";
-      $("pw-input").select();
-      return;
+    const btn = e.target.querySelector('[type="submit"]');
+    btn.disabled = true;
+    btn.textContent = "확인 중…";
+    try {
+      const auth = await loadAuth();
+      const raw = await deriveRaw($("pw-input").value, auth);
+      const key = await aesKey(raw);
+      try {
+        await decryptText(key, auth.check);
+      } catch {
+        $("pw-err").textContent = "비밀번호가 맞지 않습니다.";
+        $("pw-input").select();
+        return;
+      }
+      sessionStorage.setItem(KEY_SS, toB64(raw));
+      if (auth.token) sessionStorage.setItem(TOKEN_SS, await decryptText(key, auth.token));
+      else sessionStorage.removeItem(TOKEN_SS);
+      pw.close();
+      afterUnlock?.();
+    } catch (err) {
+      $("pw-err").textContent = err instanceof TypeError ? "인터넷 연결을 확인해 주세요." : err.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "확인";
     }
-    unlocked = true;
-    sessionStorage.setItem("golfbum-unlocked", "1");
-    pw.close();
-    afterUnlock?.();
   });
 
   // ── GitHub ──
@@ -309,13 +351,13 @@
     return `${m[1]}/${location.pathname.split("/")[1] || m[1] + ".github.io"}`;
   }
   const gh = {
-    get token() { return localStorage.getItem(TOKEN_KEY) || ""; },
-    get repo() { return localStorage.getItem(REPO_KEY) || detectRepo(); },
+    get token() { return sessionStorage.getItem(TOKEN_SS) || ""; },
+    repo: detectRepo() || DEFAULT_REPO,
   };
   const ghHeaders = (token) => ({ Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" });
   function ghError(status) {
     const e = new Error(
-      status === 401 ? "토큰이 올바르지 않거나 만료되었습니다."
+      status === 401 ? "공용 토큰이 만료되었거나 올바르지 않습니다. ‘공용 저장 설정’에서 새 토큰을 등록해 주세요."
       : status === 403 ? "이 토큰에는 저장소에 쓸 권한이 없습니다. (Contents: Read and write 필요)"
       : status === 404 ? "저장소나 data.js를 찾지 못했습니다. 저장소 이름과 토큰 권한을 확인해 주세요."
       : `GitHub 오류 (${status})`
@@ -479,18 +521,14 @@
       <details class="ed-player gh-box" ${gh.token ? "" : "open"}>
         <summary>공용 저장 설정<span class="tot" id="gh-state"></span></summary>
         <div class="in">
-          <p class="hint">GitHub 토큰을 등록한 기기에서 저장하면 사진과 기록이 저장소에 바로 올라가 모두에게 보입니다. 토큰은 이 기기에만 저장됩니다.</p>
-          <label class="f">저장소 (소유자/이름)<input id="gh-repo" type="text" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="owner/golfbum" value="${esc(gh.repo)}"></label>
-          <label class="f">GitHub 토큰<input id="gh-token" type="password" autocomplete="off" placeholder="${gh.token ? "등록됨 · 바꾸려면 새 토큰 입력" : "github_pat_…"}"></label>
-          <div class="actions left">
-            <button type="button" class="btn" data-gh="save">토큰 확인 후 등록</button>
-            <button type="button" class="btn ghost" data-gh="clear" ${gh.token ? "" : "hidden"}>토큰 지우기</button>
-          </div>
+          <p class="hint">처음 한 번만 관리자가 GitHub 토큰을 등록하면, 그다음부터는 누구나 비밀번호만으로 저장할 수 있습니다. 토큰은 비밀번호로 암호화되어 저장소에 보관됩니다.</p>
+          <label class="f">GitHub 토큰 (${esc(gh.repo)} · Contents 읽기/쓰기)<input id="gh-token" type="password" autocomplete="off" placeholder="${gh.token ? "등록됨 · 바꾸려면 새 토큰 입력" : "github_pat_…"}"></label>
+          <div class="actions left"><button type="button" class="btn" data-gh="save">${gh.token ? "공용 토큰 바꾸기" : "공용 토큰 등록"}</button></div>
           <p class="err" id="gh-msg" role="status"></p>
         </div>
       </details>`;
   }
-  const ghState = () => ($("gh-state").textContent = gh.token ? "토큰 등록됨" : "토큰 없음 · 이 기기에만 저장");
+  const ghState = () => ($("gh-state").textContent = gh.token ? "준비됨" : "토큰 미등록 · 이 기기에만 저장");
 
   function renderCards() {
     const thumbs = ed.cards.map((c, i) => `
@@ -637,30 +675,36 @@
   async function ghAction(t) {
     const msg = $("gh-msg");
     msg.className = "err";
-    if (t.dataset.gh === "clear") {
-      localStorage.removeItem(TOKEN_KEY);
-      t.hidden = true;
-      msg.textContent = "토큰을 지웠습니다.";
-      return ghState();
-    }
-    const repo = $("gh-repo").value.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$|\/$/g, "");
-    const token = $("gh-token").value.trim() || gh.token;
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return (msg.textContent = "저장소를 '소유자/이름' 형식으로 입력해 주세요.");
+    const token = $("gh-token").value.trim();
     if (!token) return (msg.textContent = "토큰을 입력해 주세요.");
-    msg.textContent = "확인 중…";
+    t.disabled = true;
+    msg.textContent = "등록 중…";
     try {
-      // data.js를 읽을 수 있는지로 저장소·토큰을 확인한다 (쓰기 권한은 첫 저장 때 확인됨)
-      const r = await fetch(`https://api.github.com/repos/${repo}/contents/${DATA_PATH}?ref=${GITHUB_BRANCH}`, { headers: ghHeaders(token), cache: "no-store" });
-      if (!r.ok) throw ghError(r.status);
-      localStorage.setItem(TOKEN_KEY, token);
-      localStorage.setItem(REPO_KEY, repo);
+      // 토큰을 비밀번호 키로 암호화해 auth.json에 넣고, 그 토큰으로 직접 커밋한다 (쓰기 권한 확인 겸)
+      const url = `https://api.github.com/repos/${gh.repo}/contents/${AUTH_PATH}`;
+      const headers = { ...ghHeaders(token), "Content-Type": "application/json" };
+      const cur = await fetch(`${url}?ref=${GITHUB_BRANCH}`, { headers, cache: "no-store" });
+      if (!cur.ok) throw ghError(cur.status);
+      const { sha, content } = await cur.json();
+      const auth = JSON.parse(dec.decode(fromB64(content.replace(/\s/g, ""))));
+      const key = await sessionKey();
+      await decryptText(key, auth.check); // 저장소의 비밀번호가 그 사이 바뀌지 않았는지
+      auth.token = await encryptText(key, token);
+      const w = await fetch(url, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ message: "공용 토큰 등록", content: toB64(enc.encode(JSON.stringify(auth, null, 2) + "\n")), sha, branch: GITHUB_BRANCH }),
+      });
+      if (!w.ok) throw ghError(w.status);
+      sessionStorage.setItem(TOKEN_SS, token);
       $("gh-token").value = "";
-      body.querySelector('[data-gh="clear"]').hidden = false;
       msg.className = "err ok";
-      msg.textContent = "등록했습니다. 이제 저장하면 모두에게 반영됩니다.";
+      msg.textContent = "등록했습니다. 이제 누구나 비밀번호만으로 저장할 수 있습니다.";
       ghState();
     } catch (err) {
-      msg.textContent = netError(err);
+      msg.textContent = err.name === "OperationError" ? "비밀번호가 바뀌었습니다. 새로고침 후 다시 들어와 주세요." : netError(err);
+    } finally {
+      t.disabled = false;
     }
   }
 
@@ -742,7 +786,7 @@
     const newCards = ed.cards.filter((c) => c.file);
     const hasPhotos = !!ed.photo || newCards.length > 0;
     if (hasPhotos && !gh.token) {
-      $("ed-err").textContent = "사진을 올리려면 아래 ‘공용 저장 설정’에서 토큰을 먼저 등록해 주세요.";
+      $("ed-err").textContent = "공용 토큰이 아직 등록되지 않아 사진을 올릴 수 없습니다. 아래 ‘공용 저장 설정’에서 한 번 등록해 주세요.";
       const box = body.querySelector(".gh-box");
       box.open = true;
       box.scrollIntoView({ block: "center" });
@@ -845,7 +889,7 @@
     }
     idle();
     editor.close();
-    flash(gh.token ? "저장했습니다." : "이 기기에 저장했습니다. 모두에게 보이려면 토큰을 등록해 주세요.");
+    flash(gh.token ? "저장했습니다." : "이 기기에만 저장했습니다. 공용 토큰이 등록되면 모두에게 보입니다.");
   });
 
   $("ed-reset").addEventListener("click", () => {
@@ -859,7 +903,7 @@
   $("ed-delete").addEventListener("click", async () => {
     const g = ed.base;
     if (!gh.token) {
-      $("ed-err").textContent = "게임을 지우려면 ‘공용 저장 설정’에서 토큰을 먼저 등록해 주세요.";
+      $("ed-err").textContent = "공용 토큰이 아직 등록되지 않아 지울 수 없습니다.";
       return;
     }
     if (!confirm(`${g.date} 게임 기록을 지울까요?\n모두의 화면에서 사라집니다. (사진 파일은 저장소에 남습니다)`)) return;

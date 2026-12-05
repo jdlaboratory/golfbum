@@ -192,7 +192,7 @@ input {
   font-variant-numeric: tabular-nums;
 }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-#pw-input { text-align: center; letter-spacing: .4em; font-size: 22px; }
+#pw-input { text-align: center; font-size: 20px; }
 
 .ed-h { margin: 14px 0 4px; font-size: 13px; font-weight: 700; color: var(--green); }
 .ed-player { margin: 0; border-top: 1px solid var(--line); }
