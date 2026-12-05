@@ -546,23 +546,39 @@
   const pickChip = (nick, on) =>
     `<button type="button" class="pick" data-pick="${esc(nick)}" aria-pressed="${on}">${esc(nameOf(nick))}</button>`;
 
-  function ghBox() {
-    return `
-      <details class="ed-player gh-box" ${gh.token ? "" : "open"}>
-        <summary>공용 저장 설정<span class="tot" id="gh-state"></span></summary>
-        <div class="in">
-          <p class="hint">처음 한 번만 관리자가 GitHub 토큰을 등록하면, 그다음부터는 누구나 비밀번호만으로 저장할 수 있습니다. 토큰은 비밀번호로 암호화되어 저장소에 보관됩니다.</p>
-          <label class="f">GitHub 토큰 (${esc(gh.repo)} · Contents 읽기/쓰기)<input id="gh-token" type="password" autocomplete="off" placeholder="${gh.token ? "등록됨 · 바꾸려면 새 토큰 입력" : "github_pat_…"}"></label>
-          <div class="actions left"><button type="button" class="btn" data-gh="token">${gh.token ? "공용 토큰 바꾸기" : "공용 토큰 등록"}</button></div>
-          <label class="f">Claude API 키 (스코어카드 자동 입력용)<input id="gh-claude" type="password" autocomplete="off" placeholder="${claudeKey() ? "등록됨 · 바꾸려면 새 키 입력" : "sk-ant-…"}"></label>
-          <div class="actions left"><button type="button" class="btn" data-gh="claude">${claudeKey() ? "API 키 바꾸기" : "API 키 등록"}</button></div>
-          <p class="err" id="gh-msg" role="status"></p>
-        </div>
-      </details>`;
-  }
+  // ── 설정 창: 공용 비밀값 등록 ──
+  const settings = $("settings");
   const claudeKey = () => sessionStorage.getItem(CLAUDE_SS) || "";
-  const ghState = () =>
-    ($("gh-state").textContent = (gh.token ? "저장 준비됨" : "토큰 미등록 · 이 기기에만 저장") + (claudeKey() ? " · 자동 입력 가능" : ""));
+  function renderSettings() {
+    const item = (on, okText, offText) => `<span class="state ${on ? "on" : ""}">${on ? okText : offText}</span>`;
+    $("set-body").innerHTML = `
+      <section class="set-sec">
+        <p class="ed-h">공용 저장 ${item(!!gh.token, "등록됨", "미등록")}</p>
+        <p class="hint">처음 한 번만 GitHub 토큰을 등록하면, 그다음부터는 누구나 비밀번호만으로 기록을 올리고 고칠 수 있습니다. 토큰은 비밀번호로 암호화되어 저장소에 보관됩니다.</p>
+        <label class="f">GitHub 토큰 (${esc(gh.repo)} · Contents 읽기/쓰기)<input id="gh-token" type="password" autocomplete="off" placeholder="${gh.token ? "등록됨 · 바꾸려면 새 토큰 입력" : "github_pat_…"}"></label>
+        <div class="actions left"><button type="button" class="btn" data-gh="token">${gh.token ? "토큰 바꾸기" : "토큰 등록"}</button></div>
+      </section>
+      <section class="set-sec">
+        <p class="ed-h">스코어카드 자동 입력 ${item(!!claudeKey(), "등록됨", "미등록")}</p>
+        <p class="hint">Claude API 키를 등록하면 스코어카드 사진에서 타수를 읽어 자동으로 채웁니다. 키는 console.anthropic.com 에서 만들 수 있습니다.</p>
+        <label class="f">Claude API 키<input id="gh-claude" type="password" autocomplete="off" placeholder="${claudeKey() ? "등록됨 · 바꾸려면 새 키 입력" : "sk-ant-…"}"></label>
+        <div class="actions left"><button type="button" class="btn" data-gh="claude">${claudeKey() ? "키 바꾸기" : "키 등록"}</button></div>
+      </section>
+      <p class="err" id="gh-msg" role="status"></p>`;
+  }
+  function openSettings() {
+    renderSettings();
+    settings.showModal();
+  }
+  $("settings-open").addEventListener("click", () => unlockThen(openSettings));
+  $("set-body").addEventListener("click", (e) => {
+    if (e.target.dataset.gh) ghAction(e.target);
+  });
+  // 편집 중에 설정이 필요하면 설정 창을 위에 띄운다
+  const needSetting = (text) => {
+    $("ed-err").textContent = text;
+    openSettings();
+  };
 
   function renderCards() {
     const thumbs = ed.cards.map((c, i) => `
@@ -621,11 +637,9 @@
       <details class="ed-player par-box">
         <summary>파 설정<span class="tot" id="par-tot"></span></summary>
         <div class="in">${holeInputs("par", g ? g.par : latest?.par || Array(18).fill(4), "파")}</div>
-      </details>
-      ${ghBox()}`;
+      </details>`;
     renderPhoto();
     renderCards();
-    ghState();
     body.querySelectorAll(".ed-player[data-nick]").forEach(updateTotal);
     updateParTotal();
     editor.showModal();
@@ -698,7 +712,6 @@
       $("ed-guest").value = "";
       return;
     }
-    if (t.dataset.gh) return ghAction(t);
   });
 
   const findBox = (nick) =>
@@ -766,7 +779,10 @@
       msg.textContent = which === "token"
         ? "등록했습니다. 이제 누구나 비밀번호만으로 저장할 수 있습니다."
         : "등록했습니다. 이제 스코어카드 사진으로 자동 입력할 수 있습니다.";
-      ghState();
+      const done = msg.textContent;
+      renderSettings();
+      $("gh-msg").className = "err ok";
+      $("gh-msg").textContent = done;
     } catch (err) {
       msg.textContent =
         err.name === "OperationError" ? "비밀번호가 바뀌었습니다. 새로고침 후 다시 들어와 주세요."
@@ -833,8 +849,8 @@
     msg.className = "hint ai-msg";
     if (!ed.cards.length) return (msg.textContent = "먼저 스코어카드 사진을 추가해 주세요.");
     if (!claudeKey()) {
-      msg.textContent = "Claude API 키가 아직 등록되지 않았습니다. 아래 ‘공용 저장 설정’에서 한 번 등록해 주세요.";
-      body.querySelector(".gh-box").open = true;
+      msg.textContent = "Claude API 키가 아직 등록되지 않았습니다. 설정(⚙)에서 한 번 등록해 주세요.";
+      openSettings();
       return;
     }
     btn.disabled = true;
@@ -982,8 +998,29 @@
     };
   }
 
-  $("ed-form").addEventListener("submit", async (e) => {
+  // 저장·삭제가 끝날 때까지 창의 다른 버튼을 막는다.
+  // (삭제 중에 저장을 누르면 방금 지운 게임이 '기록 수정'으로 되살아났다)
+  let working = false;
+  async function exclusive(fn) {
+    if (working) return;
+    working = true;
+    const btns = $("ed-form").querySelectorAll(".actions button, .sheet-head button");
+    btns.forEach((b) => (b.disabled = true));
+    try {
+      await fn();
+    } finally {
+      working = false;
+      btns.forEach((b) => (b.disabled = false));
+    }
+  }
+  editor.addEventListener("cancel", (e) => working && e.preventDefault());
+
+  $("ed-form").addEventListener("submit", (e) => {
     e.preventDefault();
+    exclusive(() => submitEditor(e));
+  });
+
+  async function submitEditor(e) {
     $("ed-err").textContent = "";
     const form = readForm();
     if (!form) return;
@@ -1000,11 +1037,7 @@
     const newCards = ed.cards.filter((c) => c.file);
     const hasPhotos = !!ed.photo || newCards.length > 0;
     if (hasPhotos && !gh.token) {
-      $("ed-err").textContent = "공용 토큰이 아직 등록되지 않아 사진을 올릴 수 없습니다. 아래 ‘공용 저장 설정’에서 한 번 등록해 주세요.";
-      const box = body.querySelector(".gh-box");
-      box.open = true;
-      box.scrollIntoView({ block: "center" });
-      return;
+      return needSetting("공용 토큰이 아직 등록되지 않아 사진을 올릴 수 없습니다. 설정(⚙)에서 한 번 등록해 주세요.");
     }
 
     const btn = e.target.querySelector('[type="submit"]');
@@ -1104,7 +1137,7 @@
     idle();
     editor.close();
     flash(gh.token ? "저장했습니다." : "이 기기에만 저장했습니다. 공용 토큰이 등록되면 모두에게 보입니다.");
-  });
+  }
 
   $("ed-reset").addEventListener("click", () => {
     if (!confirm("이 기기에서 수정한 내용을 지우고 원래 기록으로 되돌릴까요?")) return;
@@ -1114,26 +1147,26 @@
     render();
   });
 
-  $("ed-delete").addEventListener("click", async () => {
+  $("ed-delete").addEventListener("click", () => {
+    if (working) return;
     const g = ed.base;
-    if (!gh.token) {
-      $("ed-err").textContent = "공용 토큰이 아직 등록되지 않아 지울 수 없습니다.";
-      return;
-    }
+    if (!gh.token) return needSetting("공용 토큰이 아직 등록되지 않아 지울 수 없습니다. 설정(⚙)에서 한 번 등록해 주세요.");
     if (!confirm(`${g.date} 게임 기록을 지울까요?\n모두의 화면에서 사라집니다. (사진 파일은 저장소에 남습니다)`)) return;
     const btn = $("ed-delete");
-    btn.disabled = true;
-    try {
-      await pushChanges(`기록 삭제: ${g.folder}`, { [g.folder]: { folder: g.folder, deleted: true } });
-    } catch (err) {
-      btn.disabled = false;
-      $("ed-err").textContent = "지우지 못했습니다. " + netError(err);
-      return;
-    }
-    btn.disabled = false;
-    editor.close();
-    render();
-    flash("기록을 지웠습니다.");
+    exclusive(async () => {
+      btn.textContent = "지우는 중…";
+      try {
+        await pushChanges(`기록 삭제: ${g.folder}`, { [g.folder]: { folder: g.folder, deleted: true } });
+      } catch (err) {
+        $("ed-err").textContent = "지우지 못했습니다. " + netError(err);
+        return;
+      } finally {
+        btn.textContent = "삭제";
+      }
+      editor.close();
+      render();
+      flash("기록을 지웠습니다. 다른 사람 화면에서는 1~2분 안에 사라집니다.");
+    });
   });
 
   // ── 알림 ──

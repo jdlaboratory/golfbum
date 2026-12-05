@@ -30,7 +30,10 @@
       <p class="eyebrow">GOLFBUM</p>
       <h1>정기 게임 기록</h1>
     </div>
-    <button type="button" class="rec-btn" id="record">＋ 기록하기</button>
+    <div class="top-btns">
+      <button type="button" class="set-btn" id="settings-open" aria-label="설정">⚙</button>
+      <button type="button" class="rec-btn" id="record">＋ 기록하기</button>
+    </div>
   </div>
 </header>
 <p id="flash" class="flash" role="status" hidden></p>
@@ -80,6 +83,17 @@
       <button type="submit" class="btn primary">저장</button>
     </div>
   </form>
+</dialog>
+
+<!-- 설정: 공용 저장(GitHub 토큰) · Claude API 키 -->
+<dialog id="settings" class="sheet" aria-labelledby="set-title">
+  <div class="sheet-in">
+    <div class="sheet-head">
+      <h2 id="set-title">설정</h2>
+      <button type="button" class="icon-btn" data-close aria-label="닫기">×</button>
+    </div>
+    <div class="sheet-body" id="set-body"></div>
+  </div>
 </dialog>
 
 <!-- 공용 저장한 수정이 바로 보이도록 data.js는 캐시를 피해서 불러온다 -->

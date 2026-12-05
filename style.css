@@ -39,6 +39,17 @@ button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-c
   flex: none; min-height: 44px; padding: 0 16px; border: 0; border-radius: 999px;
   background: #f4f1e4; color: var(--green); font-size: 15px; font-weight: 800;
 }
+.top-btns { flex: none; display: flex; gap: 8px; }
+.set-btn {
+  width: 44px; height: 44px; border: 1px solid rgba(244,241,228,.4); border-radius: 999px;
+  background: transparent; color: #f4f1e4; font-size: 20px; line-height: 1;
+}
+.set-sec { padding: 4px 0 14px; border-bottom: 1px solid var(--line); }
+.set-sec:last-of-type { border-bottom: 0; }
+.set-sec .ed-h { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.state { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--line); color: var(--muted); }
+.state.on { background: #e3efe6; color: var(--green); }
+#settings .sheet-body { padding-bottom: 20px; }
 .flash {
   position: fixed; z-index: 10; left: 12px; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom));
   margin: 0 auto; max-width: 480px; padding: 12px 16px; border-radius: 12px;
@@ -171,7 +182,7 @@ dialog.sheet {
 }
 dialog.sheet::backdrop { background: rgba(10, 16, 12, .55); }
 dialog.sheet[open] { display: flex; }
-dialog.sheet form { display: flex; flex-direction: column; width: 100%; min-height: 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+dialog.sheet form, dialog.sheet .sheet-in { display: flex; flex-direction: column; width: 100%; min-height: 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
 dialog.sheet h2 { margin: 0 0 12px; font-size: 18px; }
 .sheet-head { display: flex; justify-content: space-between; align-items: flex-start; }
 .sheet-body { overflow-y: auto; min-height: 0; margin: 0 -16px; padding: 0 16px 8px; }
@@ -202,7 +213,7 @@ input {
 .hole-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; margin-bottom: 6px; }
 .hole-grid label { font-size: 10px; color: var(--muted); text-align: center; }
 .hole-grid input { padding: 0; text-align: center; min-height: 40px; margin-top: 1px; }
-.gh-box, .par-box { border-bottom: 1px solid var(--line); }
+.par-box { border-bottom: 1px solid var(--line); }
 .par-box { margin-top: 14px; }
 .btn.danger { color: var(--bad); }
 .actions .danger { margin-right: auto; }
